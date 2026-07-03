@@ -649,6 +649,16 @@ def normalize_session_limit(limit: dict[str, Any]) -> dict[str, Any] | None:
     return normalized
 
 
+def is_main_codex_rate_limit(payload: dict[str, Any]) -> bool:
+    limit_id = payload.get("limit_id")
+    nested_limits = payload.get("rate_limits")
+    if limit_id is None and isinstance(nested_limits, dict):
+        limit_id = nested_limits.get("limit_id")
+    if limit_id is None:
+        return True
+    return str(limit_id).strip().lower() == "codex"
+
+
 def session_rate_limit_payload(obj: dict[str, Any]) -> dict[str, Any] | None:
     if obj.get("type") != "event_msg":
         return None
@@ -659,6 +669,8 @@ def session_rate_limit_payload(obj: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(rate_limits, dict):
         rate_limits = payload.get("rate_limits")
     if not isinstance(rate_limits, dict):
+        return None
+    if not is_main_codex_rate_limit(rate_limits):
         return None
 
     primary = rate_limits.get("primary")
@@ -768,6 +780,8 @@ def find_latest_rate_limits(codex_home: Path) -> RateLimitEvent | None:
                     for obj in brace_json_objects(body):
                         payload: dict[str, Any] | None = None
                         if obj.get("type") == "codex.rate_limits":
+                            if not is_main_codex_rate_limit(obj):
+                                continue
                             payload = obj
                         elif obj.get("type") == "error" and (obj.get("error") or {}).get("type") == "usage_limit_reached":
                             resets_at = obj.get("resets_at") or (obj.get("error") or {}).get("resets_at")

@@ -107,6 +107,71 @@ class SessionRateLimitsTest(unittest.TestCase):
         self.assertIsNotNone(event)
         self.assertEqual(event.ts, newest_ts)
 
+    def test_ignores_model_specific_session_rate_limits_when_main_codex_quota_exists(self):
+        collector = load_collector_module()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            codex_home = Path(temp_dir)
+            newer_model_limit = codex_home / "newer-model-limit.jsonl"
+            older_codex_limit = codex_home / "older-codex-limit.jsonl"
+            newer_model_payload = {
+                "timestamp": "2026-07-03T14:32:26+00:00",
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "rate_limits": {
+                        "limit_id": "codex_bengalfox",
+                        "limit_name": "GPT-5.3-Codex-Spark",
+                        "primary": {
+                            "used_percent": 0,
+                            "window_minutes": 300,
+                            "resets_at": 1783107164,
+                        },
+                        "secondary": {
+                            "used_percent": 5,
+                            "window_minutes": 10080,
+                            "resets_at": 1783401277,
+                        },
+                    },
+                },
+            }
+            older_codex_payload = {
+                "timestamp": "2026-07-03T14:32:08+00:00",
+                "type": "event_msg",
+                "payload": {
+                    "type": "token_count",
+                    "rate_limits": {
+                        "limit_id": "codex",
+                        "plan_type": "prolite",
+                        "primary": {
+                            "used_percent": 83,
+                            "window_minutes": 300,
+                            "resets_at": 1783095826,
+                        },
+                        "secondary": {
+                            "used_percent": 49,
+                            "window_minutes": 10080,
+                            "resets_at": 1783594415,
+                        },
+                    },
+                },
+            }
+            newer_model_limit.write_text(json.dumps(newer_model_payload) + "\n", encoding="utf-8")
+            older_codex_limit.write_text(json.dumps(older_codex_payload) + "\n", encoding="utf-8")
+            newer_ts = int(datetime(2026, 7, 3, 14, 32, 26, tzinfo=timezone.utc).timestamp())
+            older_ts = int(datetime(2026, 7, 3, 14, 32, 8, tzinfo=timezone.utc).timestamp())
+            os.utime(newer_model_limit, (newer_ts, newer_ts))
+            os.utime(older_codex_limit, (older_ts, older_ts))
+
+            collector.candidate_session_jsonl_files = lambda codex_home: [newer_model_limit, older_codex_limit]
+
+            event = collector.find_latest_rate_limits_from_sessions(codex_home)
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.source, "sessions:older-codex-limit.jsonl")
+        self.assertEqual(event.payload["plan_type"], "prolite")
+        self.assertEqual(event.payload["rate_limits"]["primary"]["used_percent"], 83)
+        self.assertEqual(event.payload["rate_limits"]["secondary"]["used_percent"], 49)
+
     def test_snapshot_redacts_unique_ids_from_rate_limit_source(self):
         collector = load_collector_module()
         fixed_now = datetime.fromtimestamp(1782818400).astimezone()

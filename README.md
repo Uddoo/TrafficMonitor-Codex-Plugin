@@ -127,6 +127,8 @@ cmake --build build\cmake-x64 --config Release
 
 - `CODEX_TRAFFICMONITOR_USAGE_JSON`：指定 DLL 读取和脚本写入的状态 JSON 路径。
 - `CODEX_TRAFFICMONITOR_PYTHON`：指定 `python.exe` 路径。
+- `CODEX_TRAFFICMONITOR_CODEX_BIN`：指定 `codex.exe` 路径，用于 `codex app-server` 额度读取。
+- `CODEX_TRAFFICMONITOR_APP_SERVER=disabled`：关闭 `app-server` 额度读取，强制使用旧的本地日志回退路径。
 - `CODEX_HOME`：指定 Codex 数据目录，默认 `%USERPROFILE%\.codex`。
 
 插件配置文件 `codex_usage_plugin.ini` 会保存：
@@ -147,10 +149,13 @@ cmake --build build\cmake-x64 --config Release
 %USERPROFILE%\.codex\sqlite\state_5.sqlite
 ```
 
-额度优先来自 session JSONL 中 `event_msg` / `token_count` 携带的
-`rate_limits`；如果新格式不可用，再回退到日志中的 `codex.rate_limits`
-websocket 事件。`primary.window_minutes=300` 作为 5 小时额度，
-`secondary.window_minutes=10080` 作为周额度。
+额度优先来自 `codex app-server --listen stdio://` 的
+`account/rateLimits/read`，并读取 `rateLimitsByLimitId["codex"]` 主额度。
+采集器把 `primary.usedPercent` / `secondary.usedPercent` 转成剩余额度百分比
+后写入状态 JSON。如果 `app-server` 不可用或协议变化，则回退到 session
+JSONL 中 `event_msg` / `token_count` 携带的 `rate_limits`，再回退到日志中的
+`codex.rate_limits` websocket 事件。`primary` 作为 5 小时额度，`secondary`
+作为周额度。
 
 今日 Token 明细优先读取 rollout JSONL 里的
 `token_count.info.total_token_usage`，按本机当天增量统计 `Input`、`Output`
@@ -293,10 +298,14 @@ build\x64\Release\scripts\
 
 ### Data And Privacy
 
-The collector reads local Codex session/log/state files under `%USERPROFILE%\.codex`.
-Rate limits are parsed from session JSONL `rate_limits` first, then from legacy
-`codex.rate_limits` log events. The 300-minute primary window is treated as the
-5-hour quota; the 10080-minute secondary window is treated as the weekly quota.
+The collector prefers `codex app-server --listen stdio://` and calls
+`account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main Codex
+quota source. It converts `primary.usedPercent` / `secondary.usedPercent` into
+remaining percentages before writing the status JSON. If `app-server` is
+unavailable or its protocol changes, the collector falls back to local Codex
+session/log/state files under `%USERPROFILE%\.codex`: session JSONL `rate_limits`
+first, then legacy `codex.rate_limits` log events. `primary` is treated as the
+5-hour quota; `secondary` is treated as the weekly quota.
 
 Today's token breakdown is derived from rollout JSONL `token_count.info.total_token_usage`
 when available. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.

@@ -6,9 +6,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import re
+import shutil
 import sqlite3
+import subprocess
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -95,6 +100,117 @@ class ResetCreditsUnauthorizedError(Exception):
 
 class ResetCreditsRequestError(Exception):
     pass
+
+
+class CodexAppServerError(Exception):
+    pass
+
+
+class CodexAppServerClient:
+    def __init__(self, codex_bin: str = "codex", timeout_seconds: float = 6.0) -> None:
+        self.codex_bin = codex_bin
+        self.timeout_seconds = timeout_seconds
+        self._proc: subprocess.Popen[str] | None = None
+        self._queue: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._reader: threading.Thread | None = None
+        self._next_id = 1
+
+    def __enter__(self) -> "CodexAppServerClient":
+        self.start()
+        return self
+
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> None:
+        self.close()
+
+    def start(self) -> None:
+        if self._proc is not None:
+            return
+        self._proc = subprocess.Popen(
+            [self.codex_bin, "app-server", "--listen", "stdio://"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        try:
+            self._reader = threading.Thread(target=self._read_stdout, daemon=True)
+            self._reader.start()
+            self.request(
+                "initialize",
+                {
+                    "clientInfo": {
+                        "name": "trafficmonitor-codex-usage",
+                        "title": "TrafficMonitor Codex Usage",
+                        "version": "0.1.8",
+                    },
+                    "capabilities": {"experimentalApi": True},
+                },
+            )
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        proc = self._proc
+        self._proc = None
+        if proc is None:
+            return
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+    def _read_stdout(self) -> None:
+        if self._proc is None or self._proc.stdout is None:
+            return
+        for line in self._proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                payload = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(payload, dict):
+                self._queue.put(payload)
+
+    def request(self, method: str, params: Any = None) -> Any:
+        if self._proc is None or self._proc.stdin is None:
+            raise CodexAppServerError("app-server is not running")
+        req_id = self._next_id
+        self._next_id += 1
+        message: dict[str, Any] = {"id": req_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        self._proc.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
+        self._proc.stdin.flush()
+
+        deadline = time.monotonic() + self.timeout_seconds
+        while time.monotonic() < deadline:
+            try:
+                reply = self._queue.get(timeout=0.25)
+            except queue.Empty:
+                if self._proc.poll() is not None:
+                    raise CodexAppServerError("app-server exited before replying")
+                continue
+            if reply.get("id") != req_id:
+                continue
+            if "error" in reply:
+                raise CodexAppServerError(f"{method} failed: {reply['error']}")
+            return reply.get("result")
+        raise CodexAppServerError(f"{method} timed out")
+
+    def read_account(self) -> dict[str, Any]:
+        result = self.request("account/read", {"refreshToken": False})
+        return result if isinstance(result, dict) else {}
+
+    def read_rate_limits(self) -> dict[str, Any]:
+        result = self.request("account/rateLimits/read")
+        return result if isinstance(result, dict) else {}
 
 
 def local_now() -> datetime:
@@ -650,13 +766,77 @@ def normalize_session_limit(limit: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def is_main_codex_rate_limit(payload: dict[str, Any]) -> bool:
-    limit_id = payload.get("limit_id")
+    limit_id = payload.get("limit_id") or payload.get("limitId")
     nested_limits = payload.get("rate_limits")
     if limit_id is None and isinstance(nested_limits, dict):
-        limit_id = nested_limits.get("limit_id")
+        limit_id = nested_limits.get("limit_id") or nested_limits.get("limitId")
     if limit_id is None:
         return True
     return str(limit_id).strip().lower() == "codex"
+
+
+def normalize_app_server_limit(limit: dict[str, Any]) -> dict[str, Any] | None:
+    normalized: dict[str, Any] = {}
+    if "usedPercent" in limit:
+        normalized["used_percent"] = limit.get("usedPercent")
+    if "remainingPercent" in limit:
+        normalized["remaining_percent"] = limit.get("remainingPercent")
+    if "resetsAt" in limit:
+        normalized["reset_at"] = limit.get("resetsAt")
+    if "windowMinutes" in limit:
+        normalized["window_minutes"] = limit.get("windowMinutes")
+    return normalize_session_limit(normalized)
+
+
+def select_app_server_limit(rate_result: dict[str, Any], limit_id: str) -> dict[str, Any] | None:
+    by_id = rate_result.get("rateLimitsByLimitId")
+    if isinstance(by_id, dict):
+        selected = by_id.get(limit_id)
+        if isinstance(selected, dict):
+            return selected
+    fallback = rate_result.get("rateLimits")
+    if isinstance(fallback, dict) and is_main_codex_rate_limit(fallback):
+        return fallback
+    return None
+
+
+def app_server_rate_limit_event(
+    account_result: dict[str, Any],
+    rate_result: dict[str, Any],
+    limit_id: str = "codex",
+    now: int | float | None = None,
+) -> RateLimitEvent | None:
+    snapshot = select_app_server_limit(rate_result, limit_id)
+    if not snapshot:
+        return None
+
+    normalized_limits: dict[str, Any] = {}
+    primary = snapshot.get("primary")
+    if isinstance(primary, dict):
+        normalized_primary = normalize_app_server_limit(primary)
+        if normalized_primary is not None:
+            normalized_limits["primary"] = normalized_primary
+    secondary = snapshot.get("secondary")
+    if isinstance(secondary, dict):
+        normalized_secondary = normalize_app_server_limit(secondary)
+        if normalized_secondary is not None:
+            normalized_limits["secondary"] = normalized_secondary
+    if not normalized_limits:
+        return None
+
+    account = account_result.get("account") if isinstance(account_result.get("account"), dict) else {}
+    actual_limit_id = str(snapshot.get("limitId") or limit_id)
+    payload = {
+        "type": "codex.rate_limits",
+        "plan_type": snapshot.get("planType") or account.get("planType") or "--",
+        "limit_id": actual_limit_id,
+        "rate_limits": normalized_limits,
+        "code_review_rate_limits": None,
+        "rate_limit_reached_type": snapshot.get("rateLimitReachedType"),
+        "credits": snapshot.get("credits"),
+    }
+    event_ts = int(now if now is not None else local_now().timestamp())
+    return RateLimitEvent(event_ts, "app-server:account/rateLimits/read", payload)
 
 
 def session_rate_limit_payload(obj: dict[str, Any]) -> dict[str, Any] | None:
@@ -755,7 +935,39 @@ def find_latest_rate_limits_from_sessions(codex_home: Path) -> RateLimitEvent | 
     return best
 
 
+def equivalent_paths(left: Path, right: Path) -> bool:
+    try:
+        left_text = os.path.normcase(str(left.expanduser().resolve()))
+        right_text = os.path.normcase(str(right.expanduser().resolve()))
+    except OSError:
+        return False
+    return left_text == right_text
+
+
+def should_query_app_server_rate_limits(codex_home: Path) -> bool:
+    mode = os.environ.get("CODEX_TRAFFICMONITOR_APP_SERVER", "enabled").strip().lower()
+    if mode in {"0", "false", "no", "off", "disabled"}:
+        return False
+    return equivalent_paths(codex_home, default_codex_home())
+
+
+def find_latest_rate_limits_from_app_server() -> RateLimitEvent | None:
+    codex_bin = os.environ.get("CODEX_TRAFFICMONITOR_CODEX_BIN") or shutil.which("codex") or "codex"
+    try:
+        with CodexAppServerClient(codex_bin=codex_bin, timeout_seconds=6.0) as client:
+            account = client.read_account()
+            rates = client.read_rate_limits()
+    except (CodexAppServerError, OSError, RuntimeError, ValueError):
+        return None
+    return app_server_rate_limit_event(account, rates, "codex")
+
+
 def find_latest_rate_limits(codex_home: Path) -> RateLimitEvent | None:
+    if should_query_app_server_rate_limits(codex_home):
+        app_server_event = find_latest_rate_limits_from_app_server()
+        if app_server_event is not None:
+            return app_server_event
+
     session_event = find_latest_rate_limits_from_sessions(codex_home)
     if session_event is not None:
         return session_event

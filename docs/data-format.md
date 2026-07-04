@@ -65,13 +65,17 @@ plugin language setting; the sample below uses Chinese.
 TrafficMonitor tooltip. `today_tokens*` remains for backward compatibility and
 uses `input + output` for rollout-backed snapshots.
 
-`primary.window_minutes=300` from Codex session JSONL `rate_limits` or legacy
-`codex.rate_limits` logs is treated as the 5-hour quota.
-`secondary.window_minutes=10080` is treated as the weekly quota. Display fields
-show remaining percentage. Session JSONL payloads may expose `remaining_percent`;
-if they only expose `used_percent`, the collector converts that value to
-remaining percentage before writing this snapshot. Both used and remaining
-numeric fields are preserved for compatibility.
+Rate limits are preferably read from `codex app-server --listen stdio://` via
+`account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main
+Codex quota. `primary.usedPercent` is treated as the 5-hour quota usage and
+`secondary.usedPercent` as weekly quota usage. Display fields show remaining
+percentage, so app-server `usedPercent` is converted to `100 - usedPercent`
+before writing this snapshot. If app-server is unavailable, the collector falls
+back to Codex session JSONL `rate_limits` and then legacy `codex.rate_limits`
+logs. Session JSONL payloads may expose `remaining_percent`; if they only expose
+`used_percent`, the collector converts that value to remaining percentage before
+writing this snapshot. Both used and remaining numeric fields are preserved for
+compatibility.
 
 When the newest rate-limit event is older than 6 hours, the collector marks the
 snapshot as `stale` and appends a localized stale suffix to quota display text

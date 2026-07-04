@@ -1,4 +1,5 @@
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -22,6 +23,127 @@ def load_collector_module():
 
 
 class SessionRateLimitsTest(unittest.TestCase):
+    def test_app_server_client_closes_process_when_initialize_fails(self):
+        collector = load_collector_module()
+
+        class FakeProcess:
+            def __init__(self):
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO("")
+                self.terminated = False
+                self.killed = False
+
+            def terminate(self):
+                self.terminated = True
+
+            def wait(self, timeout=None):
+                self.wait_timeout = timeout
+
+            def kill(self):
+                self.killed = True
+
+        processes = []
+        original_popen = collector.subprocess.Popen
+
+        def fake_popen(*args, **kwargs):
+            proc = FakeProcess()
+            processes.append(proc)
+            return proc
+
+        collector.subprocess.Popen = fake_popen
+        try:
+            client = collector.CodexAppServerClient(codex_bin="codex-test")
+
+            def fail_request(method, params=None):
+                raise collector.CodexAppServerError("initialize failed")
+
+            client.request = fail_request
+
+            with self.assertRaises(collector.CodexAppServerError):
+                client.start()
+
+            self.assertEqual(len(processes), 1)
+            self.assertTrue(processes[0].terminated)
+            self.assertIsNone(client._proc)
+        finally:
+            collector.subprocess.Popen = original_popen
+
+    def test_app_server_rate_limits_are_normalized_as_used_percent_source(self):
+        collector = load_collector_module()
+        account = {"account": {"planType": "pro"}}
+        rates = {
+            "rateLimitsByLimitId": {
+                "codex_bengalfox": {
+                    "limitId": "codex_bengalfox",
+                    "planType": "prolite",
+                    "primary": {"usedPercent": 0, "resetsAt": 1783107164},
+                    "secondary": {"usedPercent": 5, "resetsAt": 1783401277},
+                },
+                "codex": {
+                    "limitId": "codex",
+                    "planType": "prolite",
+                    "primary": {"usedPercent": 87, "resetsAt": 1783095826},
+                    "secondary": {"usedPercent": 49, "resetsAt": 1783594415},
+                },
+            },
+            "rateLimits": {
+                "limitId": "codex_bengalfox",
+                "primary": {"usedPercent": 0, "resetsAt": 1783107164},
+                "secondary": {"usedPercent": 5, "resetsAt": 1783401277},
+            },
+        }
+
+        event = collector.app_server_rate_limit_event(account, rates, "codex", now=1783090000)
+
+        self.assertIsNotNone(event)
+        self.assertEqual(event.source, "app-server:account/rateLimits/read")
+        self.assertEqual(event.payload["plan_type"], "prolite")
+        self.assertEqual(event.payload["limit_id"], "codex")
+        self.assertEqual(event.payload["rate_limits"]["primary"]["used_percent"], 87)
+        self.assertEqual(event.payload["rate_limits"]["primary"]["reset_at"], 1783095826)
+        self.assertEqual(event.payload["rate_limits"]["secondary"]["used_percent"], 49)
+        self.assertEqual(event.payload["rate_limits"]["secondary"]["reset_at"], 1783594415)
+
+    def test_snapshot_prefers_app_server_rate_limits_but_still_displays_remaining_percent(self):
+        collector = load_collector_module()
+        fixed_now = datetime.fromtimestamp(1783090000).astimezone()
+        collector.local_now = lambda: fixed_now
+        collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
+        app_event = collector.RateLimitEvent(
+            1783090000,
+            "app-server:account/rateLimits/read",
+            {
+                "type": "codex.rate_limits",
+                "plan_type": "prolite",
+                "limit_id": "codex",
+                "rate_limits": {
+                    "primary": {
+                        "used_percent": 87,
+                        "window_minutes": 300,
+                        "reset_at": 1783095826,
+                    },
+                    "secondary": {
+                        "used_percent": 49,
+                        "window_minutes": 10080,
+                        "reset_at": 1783594415,
+                    },
+                },
+            },
+        )
+        collector.should_query_app_server_rate_limits = lambda codex_home: True
+        collector.find_latest_rate_limits_from_app_server = lambda: app_event
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            snapshot = collector.build_snapshot(Path(temp_dir), reset_credits_mode="disabled")
+
+        self.assertEqual(snapshot["rate_limits_source"], "app-server:account/rateLimits/read")
+        self.assertEqual(snapshot["five_hour_display"], "13%")
+        self.assertEqual(snapshot["five_hour_used_percent"], 87)
+        self.assertEqual(snapshot["five_hour_remaining_percent"], 13)
+        self.assertEqual(snapshot["weekly_display"], "51%")
+        self.assertEqual(snapshot["weekly_used_percent"], 49)
+        self.assertEqual(snapshot["weekly_remaining_percent"], 51)
+
     def test_reads_rate_limits_from_codex_session_jsonl(self):
         collector = load_collector_module()
         with tempfile.TemporaryDirectory() as temp_dir:

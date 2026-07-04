@@ -40,31 +40,32 @@ class ResetDisplayTest(unittest.TestCase):
 
         self.assertEqual(result, "Stale: 5h 06-23 19:05 / wk 06-25 09:12")
 
-    def test_reset_is_tooltip_only_and_today_tokens_are_hidden(self):
+    def test_reset_and_today_tokens_are_tooltip_only(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")
 
         self.assertIn("std::array<CodexUsageItem, 2> items_", source)
         self.assertNotIn("CodexResetTime", source)
         self.assertNotIn("CodexTodayTokens", source)
         self.assertNotIn("Codex 重置时间", source)
-        self.assertNotIn("Codex 今日 Token", source)
-        self.assertNotIn("今日 Token", source)
         self.assertIn("BuildTooltip(next, CurrentLanguage())", source)
         self.assertIn("tooltip_reset", source)
 
-    def test_tooltip_contains_quota_reset_and_token_breakdown(self):
+    def test_tooltip_contains_quota_reset_and_token_mode_display(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")
 
         self.assertIn("BuildTooltip(next, CurrentLanguage())", source)
         self.assertIn("tooltip_five_hour_quota", source)
         self.assertIn("tooltip_weekly_quota", source)
         self.assertIn("tooltip_reset", source)
+        self.assertIn("tooltip_today_tokens", source)
         self.assertIn("tooltip_token_breakdown", source)
+        self.assertIn('ExtractJsonString(json, "today_token_mode", L"account")', source)
+        self.assertIn('ExtractJsonString(json, "today_tokens_display", L"--")', source)
+        self.assertIn("TokenUsageMode::Local", source)
+        self.assertIn("snapshot.today_tokens_display", source)
         self.assertIn('FormatTooltipLine(L"Input", snapshot.today_input_tokens_display)', source)
         self.assertIn('FormatTooltipLine(L"Output", snapshot.today_output_tokens_display)', source)
         self.assertIn('FormatTooltipLine(L"Cached", snapshot.today_cached_input_tokens_display)', source)
-        self.assertNotIn('FormatTooltipLine(L"今日 Token"', source)
-        self.assertNotIn("snapshot_.today_tokens_display", source)
         self.assertNotIn('FormatTooltipLine(L"状态"', source)
         self.assertNotIn('FormatTooltipLine(L"说明"', source)
         self.assertNotIn('FormatTooltipLine(L"计划"', source)
@@ -77,7 +78,7 @@ class ResetDisplayTest(unittest.TestCase):
     def test_plugin_metadata_version_matches_release(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")
 
-        self.assertIn('case TMI_VERSION: return L"0.1.8";', source)
+        self.assertIn('case TMI_VERSION: return L"0.1.9";', source)
 
     def test_plugin_json_parser_decodes_unicode_and_matches_top_level_keys(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")

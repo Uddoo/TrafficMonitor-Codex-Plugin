@@ -127,14 +127,15 @@ cmake --build build\cmake-x64 --config Release
 
 - `CODEX_TRAFFICMONITOR_USAGE_JSON`：指定 DLL 读取和脚本写入的状态 JSON 路径。
 - `CODEX_TRAFFICMONITOR_PYTHON`：指定 `python.exe` 路径。
-- `CODEX_TRAFFICMONITOR_CODEX_BIN`：指定 `codex.exe` 路径，用于 `codex app-server` 额度读取。
-- `CODEX_TRAFFICMONITOR_APP_SERVER=disabled`：关闭 `app-server` 额度读取，强制使用旧的本地日志回退路径。
+- `CODEX_TRAFFICMONITOR_CODEX_BIN`：指定 `codex.exe` 路径，用于 `codex app-server` 额度和账号级 Token 读取。
+- `CODEX_TRAFFICMONITOR_APP_SERVER=disabled`：关闭 `app-server` 额度和账号级 Token 读取，强制使用本地回退路径。
 - `CODEX_HOME`：指定 Codex 数据目录，默认 `%USERPROFILE%\.codex`。
 
 插件配置文件 `codex_usage_plugin.ini` 会保存：
 
 - `refresh_interval_seconds`：自动刷新间隔。
 - `language`：`auto`、`zh-CN` 或 `en-US`。
+- `token_usage_mode`：`account` 默认使用 app-server 账号级今日 Token；`local` 使用本地 Input / Output / Cached 明细。
 - `reset_credits_enabled`：是否查询 Codex 重置卡。
 
 ### 数据来源与隐私
@@ -157,9 +158,11 @@ JSONL 中 `event_msg` / `token_count` 携带的 `rate_limits`，再回退到日�
 `codex.rate_limits` websocket 事件。`primary` 作为 5 小时额度，`secondary`
 作为周额度。
 
-今日 Token 明细优先读取 rollout JSONL 里的
+今日 Token 默认来自 `account/usage/read` 的账号级 daily bucket。若在插件选项中
+切换为本地明细模式，则读取 rollout JSONL 里的
 `token_count.info.total_token_usage`，按本机当天增量统计 `Input`、`Output`
-和 `Cached`。完整 JSON 字段说明见 [docs/data-format.md](docs/data-format.md)。
+和 `Cached`。如果 app-server 不可用，账号模式也会回退到本地算法。完整 JSON
+字段说明见 [docs/data-format.md](docs/data-format.md)。
 
 为了显示 Codex 额度重置卡，采集脚本会读取
 `%USERPROFILE%\.codex\auth.json` 中的 `tokens.access_token`，并请求 ChatGPT 的
@@ -234,13 +237,15 @@ MIT License。详见 [LICENSE](LICENSE)。
 
 TrafficMonitor Codex Usage Plugin shows Codex usage limits inside
 [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor): the 5-hour quota,
-weekly quota, reset time, today's token breakdown, and optional reset-credit cards.
+weekly quota, reset time, today's account token usage or local token breakdown,
+and optional reset-credit cards.
 
 ### Features
 
 - Adds two TrafficMonitor items: `Codex 5-hour quota` (`5h`) and `Codex weekly quota` (`wk`).
 - Renders remaining quota as compact percentage text plus a small bar.
-- Shows reset times and today's `Input` / `Output` / `Cached` tokens in the tooltip.
+- Shows reset times and today's account-level token usage in the tooltip by default.
+- Lets you switch the token display to the local `Input` / `Output` / `Cached` breakdown.
 - Refreshes on item double-click or through the plugin command menu.
 - Opens the status JSON, config directory, and diagnostic log from plugin commands.
 - Provides an options dialog for refresh interval, language, and file-path inspection/copying.
@@ -307,8 +312,11 @@ session/log/state files under `%USERPROFILE%\.codex`: session JSONL `rate_limits
 first, then legacy `codex.rate_limits` log events. `primary` is treated as the
 5-hour quota; `secondary` is treated as the weekly quota.
 
-Today's token breakdown is derived from rollout JSONL `token_count.info.total_token_usage`
-when available. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.
+Today's token display defaults to `account/usage/read` from `codex app-server`,
+using the app-server daily bucket. The options dialog can switch to the local
+rollout JSONL `token_count.info.total_token_usage` breakdown for `Input` /
+`Output` / `Cached`. If app-server is unavailable, account mode falls back to
+the local token algorithm. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.
 
 For reset-credit display, the collector may use the local Codex `auth.json` access token
 to call the ChatGPT reset-credit endpoint. The output is sanitized and omits credentials

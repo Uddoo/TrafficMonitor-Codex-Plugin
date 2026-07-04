@@ -28,16 +28,18 @@ plugin language setting; the sample below uses Chinese.
   "weekly_used_percent": 70,
   "weekly_remaining_percent": 30,
   "reset_display": "5h 19:05 / 周 06-25 09:12",
-  "today_tokens": 2780,
-  "today_tokens_display": "2.8K",
-  "today_token_source": "rollouts.token_count",
+  "today_tokens": 272601267,
+  "today_tokens_display": "272.6M",
+  "today_token_mode": "account",
+  "today_token_source": "app-server:account/usage/read",
   "today_token_rows": 1,
-  "today_input_tokens": 2500,
-  "today_input_tokens_display": "2.5K",
-  "today_output_tokens": 280,
-  "today_output_tokens_display": "280",
-  "today_cached_input_tokens": 1100,
-  "today_cached_input_tokens_display": "1.1K",
+  "today_token_bucket_date": "2026-06-30",
+  "today_input_tokens": null,
+  "today_input_tokens_display": "--",
+  "today_output_tokens": null,
+  "today_output_tokens_display": "--",
+  "today_cached_input_tokens": null,
+  "today_cached_input_tokens_display": "--",
   "reset_credits_status": "ok",
   "reset_credits_message": "正常",
   "reset_credits_available_count": 2,
@@ -59,11 +61,19 @@ plugin language setting; the sample below uses Chinese.
 }
 ```
 
+`today_token_mode` records the actual token display mode used for this snapshot.
+The default `account` mode reads `account/usage/read` from
+`codex app-server --listen stdio://` and selects the matching daily bucket when
+available, otherwise the latest returned bucket. `today_token_bucket_date` stores
+that app-server bucket date. In account mode, the TrafficMonitor tooltip displays
+`today_tokens_display`.
+
+When the plugin setting `token_usage_mode=local` is selected, or when app-server
+account usage is unavailable, the collector falls back to local rollout JSONL
+`token_count.info.total_token_usage`. In local mode,
 `today_input_tokens*`, `today_output_tokens*`, and
-`today_cached_input_tokens*` come from rollout JSONL
-`token_count.info.total_token_usage` when available and are displayed in the
-TrafficMonitor tooltip. `today_tokens*` remains for backward compatibility and
-uses `input + output` for rollout-backed snapshots.
+`today_cached_input_tokens*` are displayed in the TrafficMonitor tooltip, and
+`today_tokens*` uses `input + output` for backward compatibility.
 
 Rate limits are preferably read from `codex app-server --listen stdio://` via
 `account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main

@@ -6,7 +6,9 @@ param(
     [ValidateSet('zh-CN', 'en-US', 'auto')]
     [string]$Language = 'zh-CN',
     [ValidateSet('enabled', 'disabled')]
-    [string]$ResetCreditsMode = 'enabled'
+    [string]$ResetCreditsMode = 'enabled',
+    [ValidateSet('account', 'local')]
+    [string]$TokenUsageMode = 'account'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -66,8 +68,10 @@ function Write-ErrorSnapshot {
         weekly_remaining_percent = $null
         reset_display = (Get-LocalizedText 'failed')
         today_tokens_display = '--'
+        today_token_mode = $TokenUsageMode
         rate_limits_source = 'powershell-wrapper'
         today_token_source = 'powershell-wrapper'
+        today_token_bucket_date = $null
         reset_credits_status = 'error'
         reset_credits_message = (Get-LocalizedText 'failed')
         reset_credits_available_count = $null
@@ -109,7 +113,7 @@ if (-not $LogPath) {
     $LogPath = Join-Path (Split-Path -Parent $OutputPath) 'codex_usage_plugin.log'
 }
 
-Write-PluginLog "update_codex_usage.ps1 start OutputPath=$OutputPath CodexHome=$CodexHome Language=$Language ResetCreditsMode=$ResetCreditsMode"
+Write-PluginLog "update_codex_usage.ps1 start OutputPath=$OutputPath CodexHome=$CodexHome Language=$Language ResetCreditsMode=$ResetCreditsMode TokenUsageMode=$TokenUsageMode"
 
 $collector = Join-Path $PSScriptRoot 'collect_codex_usage.py'
 if (-not (Test-Path -LiteralPath $collector)) {
@@ -121,7 +125,7 @@ if (-not (Test-Path -LiteralPath $collector)) {
 $pythonOverride = $env:CODEX_TRAFFICMONITOR_PYTHON
 if ($pythonOverride -and (Test-Path -LiteralPath $pythonOverride)) {
     Write-PluginLog "using CODEX_TRAFFICMONITOR_PYTHON=$pythonOverride"
-    & $pythonOverride $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode
+    & $pythonOverride $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "python exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }
@@ -129,7 +133,7 @@ if ($pythonOverride -and (Test-Path -LiteralPath $pythonOverride)) {
 $python = Get-Command python -ErrorAction SilentlyContinue
 if ($python) {
     Write-PluginLog "using python=$($python.Source)"
-    & $python.Source $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode
+    & $python.Source $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "python exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }
@@ -137,7 +141,7 @@ if ($python) {
 $py = Get-Command py -ErrorAction SilentlyContinue
 if ($py) {
     Write-PluginLog "using py=$($py.Source)"
-    & $py.Source -3 $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode
+    & $py.Source -3 $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "py exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }

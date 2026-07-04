@@ -64,6 +64,8 @@ class SessionRateLimitsTest(unittest.TestCase):
 
             self.assertEqual(len(processes), 1)
             self.assertTrue(processes[0].terminated)
+            self.assertTrue(processes[0].stdin.closed)
+            self.assertTrue(processes[0].stdout.closed)
             self.assertIsNone(client._proc)
         finally:
             collector.subprocess.Popen = original_popen

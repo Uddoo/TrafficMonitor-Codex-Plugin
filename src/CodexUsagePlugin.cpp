@@ -39,6 +39,7 @@ constexpr int kCopyLogButtonId = 1107;
 constexpr int kCopyScriptButtonId = 1108;
 constexpr int kLanguageComboId = 1109;
 constexpr int kResetCreditsCheckboxId = 1110;
+constexpr int kTokenUsageModeComboId = 1111;
 constexpr int kQuotaBarHeight = 4;
 constexpr int kQuotaBarWidth = 36;
 constexpr int kQuotaValueGap = 3;
@@ -74,11 +75,17 @@ enum class LanguageMode {
     English,
 };
 
+enum class TokenUsageMode {
+    Account,
+    Local,
+};
+
 struct LocalizedText {
     const wchar_t* plugin_description;
     const wchar_t* tooltip_five_hour_quota;
     const wchar_t* tooltip_weekly_quota;
     const wchar_t* tooltip_reset;
+    const wchar_t* tooltip_today_tokens;
     const wchar_t* tooltip_token_breakdown;
     const wchar_t* item_five_hour_name;
     const wchar_t* item_weekly_name;
@@ -92,6 +99,9 @@ struct LocalizedText {
     const wchar_t* group_refresh_settings;
     const wchar_t* label_refresh_interval;
     const wchar_t* label_language;
+    const wchar_t* label_token_usage_mode;
+    const wchar_t* token_usage_account;
+    const wchar_t* token_usage_local;
     const wchar_t* label_reset_credits;
     const wchar_t* language_auto;
     const wchar_t* language_chinese;
@@ -141,6 +151,7 @@ const LocalizedText& TextFor(UiLanguage language)
         L"5 小时剩余额度",
         L"周剩余额度",
         L"重置",
+        L"今日 Token",
         L"Token 明细",
         L"Codex 5 小时额度",
         L"Codex 周额度",
@@ -154,6 +165,9 @@ const LocalizedText& TextFor(UiLanguage language)
         L"刷新设置",
         L"刷新间隔",
         L"语言",
+        L"Token 来源",
+        L"账号今日用量",
+        L"本地明细",
         L"查询 Codex 重置卡",
         L"自动",
         L"中文",
@@ -201,6 +215,7 @@ const LocalizedText& TextFor(UiLanguage language)
         L"5-hour quota remaining",
         L"Weekly quota remaining",
         L"Reset",
+        L"Today's tokens",
         L"Token breakdown",
         L"Codex 5-hour quota",
         L"Codex weekly quota",
@@ -214,6 +229,9 @@ const LocalizedText& TextFor(UiLanguage language)
         L"Refresh settings",
         L"Refresh interval",
         L"Language",
+        L"Token source",
+        L"Account daily usage",
+        L"Local input/output/cached",
         L"Fetch Codex reset credits",
         L"Auto",
         L"Chinese",
@@ -284,6 +302,23 @@ LanguageMode LanguageModeFromConfig(const std::wstring& value)
     return LanguageMode::Auto;
 }
 
+std::wstring TokenUsageModeToConfig(TokenUsageMode mode)
+{
+    return mode == TokenUsageMode::Local ? L"local" : L"account";
+}
+
+TokenUsageMode TokenUsageModeFromConfig(const std::wstring& value)
+{
+    std::wstring lower = value;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](wchar_t ch) {
+        return static_cast<wchar_t>(std::towlower(ch));
+    });
+
+    if (lower == L"local" || lower == L"rollout" || lower == L"split" || lower == L"breakdown")
+        return TokenUsageMode::Local;
+    return TokenUsageMode::Account;
+}
+
 UiLanguage LanguageFromLangId(unsigned short language_id)
 {
     return PRIMARYLANGID(language_id) == LANG_CHINESE ? UiLanguage::Chinese : UiLanguage::English;
@@ -292,6 +327,11 @@ UiLanguage LanguageFromLangId(unsigned short language_id)
 const wchar_t* LanguageArgument(UiLanguage language)
 {
     return language == UiLanguage::English ? L"en-US" : L"zh-CN";
+}
+
+const wchar_t* TokenUsageModeArgument(TokenUsageMode mode)
+{
+    return mode == TokenUsageMode::Local ? L"local" : L"account";
 }
 
 int LanguageModeToComboIndex(LanguageMode mode)
@@ -312,6 +352,16 @@ LanguageMode LanguageModeFromComboIndex(int index)
     if (index == 2)
         return LanguageMode::English;
     return LanguageMode::Auto;
+}
+
+int TokenUsageModeToComboIndex(TokenUsageMode mode)
+{
+    return mode == TokenUsageMode::Local ? 1 : 0;
+}
+
+TokenUsageMode TokenUsageModeFromComboIndex(int index)
+{
+    return index == 1 ? TokenUsageMode::Local : TokenUsageMode::Account;
 }
 
 std::wstring Utf8ToWide(const std::string& value)
@@ -1054,6 +1104,8 @@ struct UsageSnapshot {
     std::wstring generated_at_local = L"--";
     std::wstring plan_type = L"--";
     std::wstring rate_source = L"--";
+    std::wstring today_tokens_display = L"--";
+    std::wstring today_token_mode = L"account";
     std::wstring today_input_tokens_display = L"--";
     std::wstring today_output_tokens_display = L"--";
     std::wstring today_cached_input_tokens_display = L"--";
@@ -1071,10 +1123,16 @@ std::wstring BuildTooltip(const UsageSnapshot& snapshot, UiLanguage language)
         FormatTooltipLine(text.tooltip_weekly_quota, snapshot.weekly_display) +
         FormatTooltipLine(text.tooltip_reset, snapshot.reset_display);
     tooltip +=
-        L"\r\n" + std::wstring(text.tooltip_token_breakdown) + L"\r\n" +
-        FormatTooltipLine(L"Input", snapshot.today_input_tokens_display) +
-        FormatTooltipLine(L"Output", snapshot.today_output_tokens_display) +
-        FormatTooltipLine(L"Cached", snapshot.today_cached_input_tokens_display);
+        L"\r\n";
+    if (TokenUsageModeFromConfig(snapshot.today_token_mode) == TokenUsageMode::Local) {
+        tooltip +=
+            std::wstring(text.tooltip_token_breakdown) + L"\r\n" +
+            FormatTooltipLine(L"Input", snapshot.today_input_tokens_display) +
+            FormatTooltipLine(L"Output", snapshot.today_output_tokens_display) +
+            FormatTooltipLine(L"Cached", snapshot.today_cached_input_tokens_display);
+    } else {
+        tooltip += FormatTooltipLine(text.tooltip_today_tokens, snapshot.today_tokens_display);
+    }
     if (!snapshot.reset_credits_tooltip.empty()) {
         tooltip += L"\r\n";
         tooltip += snapshot.reset_credits_tooltip;
@@ -1146,7 +1204,7 @@ public:
         case TMI_DESCRIPTION: return Text().plugin_description;
         case TMI_AUTHOR: return L"Codex";
         case TMI_COPYRIGHT: return L"MIT; PluginInterface.h Copyright (C) by Zhong Yang";
-        case TMI_VERSION: return L"0.1.8";
+        case TMI_VERSION: return L"0.1.9";
         case TMI_URL: return L"https://github.com/zhongyang219/TrafficMonitor/wiki/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97";
         default: return L"";
         }
@@ -1260,6 +1318,7 @@ private:
         CodexUsagePlugin* plugin{};
         HWND interval_edit{};
         HWND language_combo{};
+        HWND token_usage_combo{};
         HWND reset_credits_checkbox{};
         HWND status_text{};
         bool saved{};
@@ -1320,6 +1379,15 @@ private:
             static_cast<DWORD>(sizeof(language_buffer) / sizeof(language_buffer[0])),
             path.c_str());
         language_mode_ = LanguageModeFromConfig(language_buffer);
+        wchar_t token_usage_buffer[32]{};
+        GetPrivateProfileStringW(
+            L"settings",
+            L"token_usage_mode",
+            L"account",
+            token_usage_buffer,
+            static_cast<DWORD>(sizeof(token_usage_buffer) / sizeof(token_usage_buffer[0])),
+            path.c_str());
+        token_usage_mode_ = TokenUsageModeFromConfig(token_usage_buffer);
         reset_credits_enabled_ = GetPrivateProfileIntW(
             L"settings",
             L"reset_credits_enabled",
@@ -1340,6 +1408,8 @@ private:
         WritePrivateProfileStringW(L"settings", L"refresh_interval_seconds", value.c_str(), path.c_str());
         std::wstring language = LanguageModeToConfig(language_mode_);
         WritePrivateProfileStringW(L"settings", L"language", language.c_str(), path.c_str());
+        std::wstring token_usage_mode = TokenUsageModeToConfig(token_usage_mode_);
+        WritePrivateProfileStringW(L"settings", L"token_usage_mode", token_usage_mode.c_str(), path.c_str());
         WritePrivateProfileStringW(L"settings", L"reset_credits_enabled", reset_credits_enabled_ ? L"1" : L"0", path.c_str());
     }
 
@@ -1457,7 +1527,7 @@ private:
         const int path_edit_width = content_width - ScaleForDpi(28, dpi) - label_width - gap - open_width - gap - copy_width;
 
         int y = ScaleForDpi(14, dpi);
-        CreateChildControl(hwnd, L"BUTTON", text.group_refresh_settings, BS_GROUPBOX, 0, -1, group_x, y, content_width, ScaleForDpi(148, dpi));
+        CreateChildControl(hwnd, L"BUTTON", text.group_refresh_settings, BS_GROUPBOX, 0, -1, group_x, y, content_width, ScaleForDpi(188, dpi));
         CreateChildControl(hwnd, L"STATIC", text.label_refresh_interval, 0, 0, -1, inner_x, y + ScaleForDpi(31, dpi), label_width, ScaleForDpi(22, dpi));
         state.interval_edit = CreateChildControl(
             hwnd,
@@ -1492,6 +1562,24 @@ private:
             SendMessageW(state.language_combo, CB_SETCURSEL, static_cast<WPARAM>(LanguageModeToComboIndex(language_mode_)), 0);
         }
 
+        CreateChildControl(hwnd, L"STATIC", text.label_token_usage_mode, 0, 0, -1, inner_x, y + ScaleForDpi(102, dpi), label_width, ScaleForDpi(22, dpi));
+        state.token_usage_combo = CreateChildControl(
+            hwnd,
+            L"COMBOBOX",
+            L"",
+            WS_TABSTOP | CBS_DROPDOWNLIST | CBS_HASSTRINGS,
+            0,
+            kTokenUsageModeComboId,
+            inner_x + label_width + gap,
+            y + ScaleForDpi(98, dpi),
+            ScaleForDpi(220, dpi),
+            ScaleForDpi(100, dpi));
+        if (state.token_usage_combo != nullptr) {
+            SendMessageW(state.token_usage_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.token_usage_account));
+            SendMessageW(state.token_usage_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(text.token_usage_local));
+            SendMessageW(state.token_usage_combo, CB_SETCURSEL, static_cast<WPARAM>(TokenUsageModeToComboIndex(token_usage_mode_)), 0);
+        }
+
         state.reset_credits_checkbox = CreateChildControl(
             hwnd,
             L"BUTTON",
@@ -1500,13 +1588,13 @@ private:
             0,
             kResetCreditsCheckboxId,
             inner_x + label_width + gap,
-            y + ScaleForDpi(98, dpi),
+            y + ScaleForDpi(136, dpi),
             ScaleForDpi(260, dpi),
             ScaleForDpi(24, dpi));
         if (state.reset_credits_checkbox != nullptr)
             SendMessageW(state.reset_credits_checkbox, BM_SETCHECK, reset_credits_enabled_ ? BST_CHECKED : BST_UNCHECKED, 0);
 
-        y += ScaleForDpi(160, dpi);
+        y += ScaleForDpi(200, dpi);
         CreateChildControl(hwnd, L"BUTTON", text.group_file_locations, BS_GROUPBOX, 0, -1, group_x, y, content_width, ScaleForDpi(158, dpi));
         const int row_x = inner_x;
         const int first_row_y = y + ScaleForDpi(32, dpi);
@@ -1578,6 +1666,10 @@ private:
                 language_mode_ = LanguageModeFromComboIndex(selected);
                 UpdateItemTexts();
             }
+            if (state.token_usage_combo != nullptr) {
+                int selected = static_cast<int>(SendMessageW(state.token_usage_combo, CB_GETCURSEL, 0, 0));
+                token_usage_mode_ = TokenUsageModeFromComboIndex(selected);
+            }
             if (state.reset_credits_checkbox != nullptr)
                 reset_credits_enabled_ = SendMessageW(state.reset_credits_checkbox, BM_GETCHECK, 0, 0) == BST_CHECKED;
             SaveSettings();
@@ -1642,7 +1734,7 @@ private:
         state.plugin = this;
         const int dpi = OptionsDpi();
         const int window_width = ScaleForDpi(820, dpi);
-        const int window_height = ScaleForDpi(510, dpi);
+        const int window_height = ScaleForDpi(550, dpi);
 
         HWND hwnd = CreateWindowExW(
             WS_EX_DLGMODALFRAME,
@@ -1751,6 +1843,7 @@ private:
              << "  \"weekly_remaining_percent\": null,\n"
              << "  \"reset_display\": \"" << JsonEscapeUtf8(reset_display) << "\",\n"
              << "  \"today_tokens_display\": \"--\",\n"
+             << "  \"today_token_mode\": \"" << JsonEscapeUtf8(TokenUsageModeToConfig(token_usage_mode_)) << "\",\n"
              << "  \"today_input_tokens_display\": \"--\",\n"
              << "  \"today_output_tokens_display\": \"--\",\n"
              << "  \"today_cached_input_tokens_display\": \"--\",\n"
@@ -1858,6 +1951,8 @@ private:
         command += QuoteArg(LanguageArgument(CurrentLanguage()));
         command += L" -ResetCreditsMode ";
         command += QuoteArg(reset_credits_enabled_ ? L"enabled" : L"disabled");
+        command += L" -TokenUsageMode ";
+        command += QuoteArg(TokenUsageModeArgument(token_usage_mode_));
 
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
@@ -1924,6 +2019,8 @@ private:
         next.generated_at_local = ExtractJsonString(json, "generated_at_local", L"--");
         next.plan_type = ExtractJsonString(json, "plan_type", L"--");
         next.rate_source = ExtractJsonString(json, "rate_limits_source", L"--");
+        next.today_tokens_display = ExtractJsonString(json, "today_tokens_display", L"--");
+        next.today_token_mode = ExtractJsonString(json, "today_token_mode", L"account");
         next.today_input_tokens_display = ExtractJsonString(json, "today_input_tokens_display", L"--");
         next.today_output_tokens_display = ExtractJsonString(json, "today_output_tokens_display", L"--");
         next.today_cached_input_tokens_display = ExtractJsonString(json, "today_cached_input_tokens_display", L"--");
@@ -1949,6 +2046,7 @@ private:
     bool settings_loaded_{};
     int refresh_interval_seconds_{kDefaultRefreshIntervalSeconds};
     LanguageMode language_mode_{LanguageMode::Auto};
+    TokenUsageMode token_usage_mode_{TokenUsageMode::Account};
     bool reset_credits_enabled_{true};
     ULONGLONG last_collector_launch_tick_{};
     HANDLE collector_process_{};

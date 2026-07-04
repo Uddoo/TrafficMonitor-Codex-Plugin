@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -144,7 +144,7 @@ class CodexAppServerClient:
                     "clientInfo": {
                         "name": "trafficmonitor-codex-usage",
                         "title": "TrafficMonitor Codex Usage",
-                        "version": "0.1.8",
+                        "version": "0.1.9",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -158,6 +158,12 @@ class CodexAppServerClient:
         self._proc = None
         if proc is None:
             return
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
         proc.terminate()
         try:
             proc.wait(timeout=2)
@@ -210,6 +216,10 @@ class CodexAppServerClient:
 
     def read_rate_limits(self) -> dict[str, Any]:
         result = self.request("account/rateLimits/read")
+        return result if isinstance(result, dict) else {}
+
+    def read_usage(self) -> dict[str, Any]:
+        result = self.request("account/usage/read")
         return result if isinstance(result, dict) else {}
 
 
@@ -751,6 +761,79 @@ def find_today_token_breakdown_from_rollouts(codex_home: Path, day: datetime) ->
     return best_result
 
 
+def account_usage_tokens_for_day(payload: dict[str, Any], day: datetime) -> tuple[int, str] | None:
+    buckets = payload.get("dailyUsageBuckets")
+    if not isinstance(buckets, list) or not buckets:
+        return None
+
+    target_date = day.date()
+    selected: tuple[date, str, int] | None = None
+    latest_past_bucket: tuple[date, str, int] | None = None
+    for bucket in buckets:
+        if not isinstance(bucket, dict):
+            continue
+        start_date = bucket.get("startDate")
+        if not isinstance(start_date, str) or not start_date:
+            continue
+        try:
+            bucket_date = date.fromisoformat(start_date)
+            tokens = int(bucket.get("tokens"))
+        except (TypeError, ValueError):
+            continue
+        if bucket_date == target_date:
+            selected = (bucket_date, start_date, tokens)
+            break
+        if bucket_date <= target_date and (
+            latest_past_bucket is None or bucket_date > latest_past_bucket[0]
+        ):
+            latest_past_bucket = (bucket_date, start_date, tokens)
+    if selected is None:
+        selected = latest_past_bucket
+    if selected is None:
+        return None
+    return selected[2], selected[1]
+
+
+def normalize_token_usage_mode(value: str | None) -> str:
+    if value is None:
+        return "account"
+    normalized = value.strip().lower()
+    if normalized in {"local", "rollout", "rollouts", "split", "breakdown"}:
+        return "local"
+    return "account"
+
+
+def should_query_app_server_token_usage(codex_home: Path) -> bool:
+    return should_query_app_server_rate_limits(codex_home)
+
+
+def find_today_tokens_from_app_server_usage(codex_home: Path, day: datetime) -> tuple[int | None, str, int, str | None]:
+    if not should_query_app_server_token_usage(codex_home):
+        return None, "app-server:account/usage/read:skipped", 0, None
+    codex_bin = os.environ.get("CODEX_TRAFFICMONITOR_CODEX_BIN") or shutil.which("codex") or "codex"
+    try:
+        with CodexAppServerClient(codex_bin=codex_bin, timeout_seconds=6.0) as client:
+            usage = client.read_usage()
+    except (CodexAppServerError, OSError, RuntimeError, ValueError):
+        return None, "app-server:account/usage/read:error", 0, None
+    selected = account_usage_tokens_for_day(usage, day)
+    if selected is None:
+        return None, "app-server:account/usage/read:no_bucket", 0, None
+    tokens, bucket_date = selected
+    return tokens, "app-server:account/usage/read", 1, bucket_date
+
+
+def find_today_tokens_from_local_sources(codex_home: Path, day: datetime) -> tuple[int | None, str, int, dict[str, int] | None]:
+    token_breakdown, token_source, token_count = find_today_token_breakdown_from_rollouts(codex_home, day)
+    if token_breakdown is not None:
+        return token_breakdown["input"] + token_breakdown["output"], token_source, token_count, token_breakdown
+
+    tokens, token_source, token_count = find_today_tokens_from_logs(codex_home, day)
+    if tokens is None:
+        tokens, token_source, token_count = find_today_tokens_from_state(codex_home, day)
+    return tokens, token_source, token_count, None
+
+
 def normalize_session_limit(limit: dict[str, Any]) -> dict[str, Any] | None:
     normalized = dict(limit)
     if "used_percent" not in normalized and "remaining_percent" in normalized:
@@ -1140,8 +1223,10 @@ def build_snapshot(
     reset_credits_mode: str = "enabled",
     reset_credits_cache_path: Path | None = None,
     reset_credits_cache_ttl_seconds: int = RESET_CREDITS_CACHE_TTL_SECONDS,
+    token_usage_mode: str = "account",
 ) -> dict[str, Any]:
     language = normalize_language(language)
+    requested_token_usage_mode = normalize_token_usage_mode(token_usage_mode)
     now = local_now()
     generated_at = now.isoformat(timespec="seconds")
     reset_credits = collect_reset_credits(
@@ -1152,13 +1237,20 @@ def build_snapshot(
         cache_ttl_seconds=reset_credits_cache_ttl_seconds,
     )
 
-    token_breakdown, token_source, token_count = find_today_token_breakdown_from_rollouts(codex_home, now)
-    if token_breakdown is not None:
-        tokens = token_breakdown["input"] + token_breakdown["output"]
+    token_breakdown: dict[str, int] | None = None
+    token_bucket_date: str | None = None
+    actual_token_usage_mode = "local"
+    tokens: int | None
+    token_source: str
+    token_count: int
+    if requested_token_usage_mode == "account":
+        tokens, token_source, token_count, token_bucket_date = find_today_tokens_from_app_server_usage(codex_home, now)
+        if tokens is not None:
+            actual_token_usage_mode = "account"
+        else:
+            tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(codex_home, now)
     else:
-        tokens, token_source, token_count = find_today_tokens_from_logs(codex_home, now)
-        if tokens is None:
-            tokens, token_source, token_count = find_today_tokens_from_state(codex_home, now)
+        tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(codex_home, now)
 
     event = find_latest_rate_limits(codex_home)
     status = "ok"
@@ -1247,8 +1339,10 @@ def build_snapshot(
         "reset_display": reset_display,
         "today_tokens": tokens,
         "today_tokens_display": today_tokens_display,
+        "today_token_mode": actual_token_usage_mode,
         "today_token_source": token_source,
         "today_token_rows": token_count,
+        "today_token_bucket_date": token_bucket_date,
         "today_input_tokens": today_input_tokens,
         "today_input_tokens_display": today_input_tokens_display,
         "today_output_tokens": today_output_tokens,
@@ -1298,6 +1392,7 @@ def main() -> int:
     parser.add_argument("--reset-credits-mode", default="enabled", choices=["enabled", "disabled"])
     parser.add_argument("--reset-credits-cache", default=None)
     parser.add_argument("--reset-credits-cache-ttl-seconds", default=RESET_CREDITS_CACHE_TTL_SECONDS, type=int)
+    parser.add_argument("--token-usage-mode", default="account", choices=["account", "local"])
     args = parser.parse_args()
 
     codex_home = Path(args.codex_home).expanduser() if args.codex_home else default_codex_home()
@@ -1312,6 +1407,7 @@ def main() -> int:
             reset_credits_mode=args.reset_credits_mode,
             reset_credits_cache_path=reset_credits_cache,
             reset_credits_cache_ttl_seconds=args.reset_credits_cache_ttl_seconds,
+            token_usage_mode=args.token_usage_mode,
         )
     except Exception as exc:  # noqa: BLE001 - this is a background status writer.
         payload = {
@@ -1323,8 +1419,10 @@ def main() -> int:
             "weekly_display": "--",
             "reset_display": localized_text(language, "collection_failed"),
             "today_tokens_display": "--",
+            "today_token_mode": normalize_token_usage_mode(args.token_usage_mode),
             "rate_limits_source": "error",
             "today_token_source": "error",
+            "today_token_bucket_date": None,
             "reset_credits_status": "error",
             "reset_credits_message": localized_text(language, "collection_failed"),
             "reset_credits_available_count": None,

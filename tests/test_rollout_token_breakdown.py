@@ -41,6 +41,67 @@ def write_token_event(path, timestamp, input_tokens, output_tokens, cached_token
 
 
 class RolloutTokenBreakdownTest(unittest.TestCase):
+    def test_snapshot_defaults_to_account_daily_token_usage(self):
+        collector = load_collector_module()
+        fixed_now = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        collector.local_now = lambda: fixed_now
+        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_today_tokens_from_app_server_usage = lambda codex_home, now: (
+            987_654,
+            "app-server:account/usage/read",
+            1,
+            "2026-07-01",
+        )
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
+            snapshot = collector.build_snapshot(Path(temp_dir), reset_credits_mode="disabled")
+
+        self.assertEqual(snapshot["today_token_mode"], "account")
+        self.assertEqual(snapshot["today_token_source"], "app-server:account/usage/read")
+        self.assertEqual(snapshot["today_token_bucket_date"], "2026-07-01")
+        self.assertEqual(snapshot["today_tokens"], 987_654)
+        self.assertEqual(snapshot["today_tokens_display"], "988K")
+        self.assertIsNone(snapshot["today_input_tokens"])
+        self.assertEqual(snapshot["today_input_tokens_display"], "--")
+
+    def test_account_usage_bucket_uses_today_bucket_and_latest_fallback(self):
+        collector = load_collector_module()
+        day = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        usage = {
+            "dailyUsageBuckets": [
+                {"startDate": "2026-06-30", "tokens": 111},
+                {"startDate": "2026-07-01", "tokens": "222"},
+            ]
+        }
+
+        exact = collector.account_usage_tokens_for_day(usage, day)
+        fallback = collector.account_usage_tokens_for_day(
+            {"dailyUsageBuckets": [{"startDate": "2026-06-30", "tokens": 111}]},
+            day,
+        )
+
+        self.assertEqual(exact, (222, "2026-07-01"))
+        self.assertEqual(fallback, (111, "2026-06-30"))
+
+    def test_account_usage_fallback_ignores_future_buckets(self):
+        collector = load_collector_module()
+        day = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        usage = {
+            "dailyUsageBuckets": [
+                {"startDate": "2026-06-30", "tokens": 111},
+                {"startDate": "2026-07-02", "tokens": 333},
+            ]
+        }
+
+        fallback = collector.account_usage_tokens_for_day(usage, day)
+        future_only = collector.account_usage_tokens_for_day(
+            {"dailyUsageBuckets": [{"startDate": "2026-07-02", "tokens": 333}]},
+            day,
+        )
+
+        self.assertEqual(fallback, (111, "2026-06-30"))
+        self.assertIsNone(future_only)
+
     def test_existing_thread_uses_last_pre_midnight_token_count_as_today_baseline(self):
         collector = load_collector_module()
         day = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
@@ -64,7 +125,7 @@ class RolloutTokenBreakdownTest(unittest.TestCase):
         self.assertEqual(event_count, 2)
         self.assertEqual(breakdown, {"input": 600, "output": 100, "cached": 200})
 
-    def test_snapshot_uses_rollout_token_count_breakdown(self):
+    def test_snapshot_local_token_mode_uses_rollout_token_count_breakdown(self):
         collector = load_collector_module()
         fixed_now = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         collector.local_now = lambda: fixed_now
@@ -110,8 +171,9 @@ class RolloutTokenBreakdownTest(unittest.TestCase):
                     ),
                 )
 
-            snapshot = collector.build_snapshot(codex_home)
+            snapshot = collector.build_snapshot(codex_home, token_usage_mode="local")
 
+        self.assertEqual(snapshot["today_token_mode"], "local")
         self.assertEqual(snapshot["today_token_source"], "rollouts.token_count")
         self.assertEqual(snapshot["today_token_rows"], 1)
         self.assertEqual(snapshot["today_input_tokens"], 2500)

@@ -152,11 +152,13 @@ cmake --build build\cmake-x64 --config Release
 
 额度优先来自 `codex app-server --listen stdio://` 的
 `account/rateLimits/read`，并读取 `rateLimitsByLimitId["codex"]` 主额度。
-采集器把 `primary.usedPercent` / `secondary.usedPercent` 转成剩余额度百分比
-后写入状态 JSON。如果 `app-server` 不可用或协议变化，则回退到 session
+采集器根据 `windowDurationMins`（5 小时为 300 分钟、周额度为 10080 分钟）
+识别额度窗口，再把 `usedPercent` 转成剩余额度百分比后写入状态 JSON。因此官方
+临时只返回一个 7 天 `primary` 窗口时，它仍会显示为周额度。如果 `app-server`
+不可用或协议变化，则回退到 session
 JSONL 中 `event_msg` / `token_count` 携带的 `rate_limits`，再回退到日志中的
-`codex.rate_limits` websocket 事件。`primary` 作为 5 小时额度，`secondary`
-作为周额度。
+`codex.rate_limits` websocket 事件。缺少窗口时长的旧记录继续按 `primary`
+为 5 小时额度、`secondary` 为周额度兼容处理。
 
 今日 Token 默认来自 `account/usage/read` 的账号级 daily bucket。若在插件选项中
 切换为本地明细模式，则读取 rollout JSONL 里的
@@ -306,11 +308,15 @@ build\x64\Release\scripts\
 The collector prefers `codex app-server --listen stdio://` and calls
 `account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main Codex
 quota source. It converts `primary.usedPercent` / `secondary.usedPercent` into
-remaining percentages before writing the status JSON. If `app-server` is
+remaining percentages before writing the status JSON, classifying the 5-hour
+and weekly quotas from `windowDurationMins` (300 and 10080 minutes). A lone
+7-day `primary` window is therefore displayed as the weekly quota when the
+5-hour limit is temporarily unavailable. If `app-server` is
 unavailable or its protocol changes, the collector falls back to local Codex
 session/log/state files under `%USERPROFILE%\.codex`: session JSONL `rate_limits`
-first, then legacy `codex.rate_limits` log events. `primary` is treated as the
-5-hour quota; `secondary` is treated as the weekly quota.
+first, then legacy `codex.rate_limits` log events. Older records without window
+duration metadata retain the positional fallback: `primary` is the 5-hour quota
+and `secondary` is the weekly quota.
 
 Today's token display defaults to `account/usage/read` from `codex app-server`,
 using the app-server daily bucket. The options dialog can switch to the local

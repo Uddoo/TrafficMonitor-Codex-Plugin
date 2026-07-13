@@ -78,14 +78,17 @@ account usage is unavailable, the collector falls back to local rollout JSONL
 Rate limits are preferably read from `codex app-server --listen stdio://` via
 `account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main
 Codex quota. `primary.usedPercent` is treated as the 5-hour quota usage and
-`secondary.usedPercent` as weekly quota usage. Display fields show remaining
-percentage, so app-server `usedPercent` is converted to `100 - usedPercent`
-before writing this snapshot. If app-server is unavailable, the collector falls
-back to Codex session JSONL `rate_limits` and then legacy `codex.rate_limits`
-logs. Session JSONL payloads may expose `remaining_percent`; if they only expose
-`used_percent`, the collector converts that value to remaining percentage before
-writing this snapshot. Both used and remaining numeric fields are preserved for
-compatibility.
+`secondary.usedPercent` as weekly quota usage only for older data without window
+metadata. Current app-server windows are classified from `windowDurationMins`:
+300 minutes is the 5-hour quota and 10080 minutes is the weekly quota. This also
+handles a lone 7-day `primary` window when the 5-hour limit is unavailable.
+Display fields show remaining percentage, so app-server `usedPercent` is
+converted to `100 - usedPercent` before writing this snapshot. If app-server is
+unavailable, the collector falls back to Codex session JSONL `rate_limits` and
+then legacy `codex.rate_limits` logs. Session JSONL payloads may expose
+`remaining_percent`; if they only expose `used_percent`, the collector converts
+that value to remaining percentage before writing this snapshot. Both used and
+remaining numeric fields are preserved for compatibility.
 
 When the newest rate-limit event is older than 6 hours, the collector marks the
 snapshot as `stale` and appends a localized stale suffix to quota display text

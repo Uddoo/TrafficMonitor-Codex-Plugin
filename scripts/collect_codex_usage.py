@@ -23,6 +23,8 @@ from typing import Any, Iterable
 
 
 STALE_RATE_LIMIT_SECONDS = 6 * 60 * 60
+FIVE_HOUR_WINDOW_MINUTES = 5 * 60
+WEEKLY_WINDOW_MINUTES = 7 * 24 * 60
 MAX_SESSION_JSONL_BYTES = 25 * 1024 * 1024
 MAX_SESSION_JSONL_FILES = 300
 RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
@@ -144,7 +146,7 @@ class CodexAppServerClient:
                     "clientInfo": {
                         "name": "trafficmonitor-codex-usage",
                         "title": "TrafficMonitor Codex Usage",
-                        "version": "0.1.9",
+                        "version": "0.1.10",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -866,9 +868,46 @@ def normalize_app_server_limit(limit: dict[str, Any]) -> dict[str, Any] | None:
         normalized["remaining_percent"] = limit.get("remainingPercent")
     if "resetsAt" in limit:
         normalized["reset_at"] = limit.get("resetsAt")
-    if "windowMinutes" in limit:
+    if "windowDurationMins" in limit:
+        normalized["window_minutes"] = limit.get("windowDurationMins")
+    elif "windowMinutes" in limit:
         normalized["window_minutes"] = limit.get("windowMinutes")
     return normalize_session_limit(normalized)
+
+
+def rate_limit_window_minutes(limit: dict[str, Any]) -> int | None:
+    try:
+        return int(limit.get("window_minutes"))
+    except (TypeError, ValueError):
+        return None
+
+
+def classify_rate_limit_windows(limits: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    primary = limits.get("primary") if isinstance(limits.get("primary"), dict) else {}
+    secondary = limits.get("secondary") if isinstance(limits.get("secondary"), dict) else {}
+    positioned = (("primary", primary), ("secondary", secondary))
+    five_hour: dict[str, Any] = {}
+    weekly: dict[str, Any] = {}
+    recognized_duration = False
+
+    for _, limit in positioned:
+        minutes = rate_limit_window_minutes(limit)
+        if minutes == FIVE_HOUR_WINDOW_MINUTES:
+            five_hour = limit
+            recognized_duration = True
+        elif minutes == WEEKLY_WINDOW_MINUTES:
+            weekly = limit
+            recognized_duration = True
+
+    if not recognized_duration:
+        return primary, secondary
+
+    # Preserve positional compatibility only for older limits without duration metadata.
+    if not five_hour and primary and rate_limit_window_minutes(primary) is None:
+        five_hour = primary
+    if not weekly and secondary and rate_limit_window_minutes(secondary) is None:
+        weekly = secondary
+    return five_hour, weekly
 
 
 def select_app_server_limit(rate_result: dict[str, Any], limit_id: str) -> dict[str, Any] | None:
@@ -1280,13 +1319,12 @@ def build_snapshot(
             messages.append(localized_text(language, "stale_rate_limits"))
 
         limits = payload.get("rate_limits") or {}
-        primary = limits.get("primary") or {}
-        secondary = limits.get("secondary") or {}
-        five_display, five_used, five_remaining = quota_percent_display(primary, stale, now, language)
-        week_display, week_used, week_remaining = quota_percent_display(secondary, stale, now, language)
+        five_hour, weekly = classify_rate_limit_windows(limits)
+        five_display, five_used, five_remaining = quota_percent_display(five_hour, stale, now, language)
+        week_display, week_used, week_remaining = quota_percent_display(weekly, stale, now, language)
 
-        primary_reset = from_epoch(primary.get("reset_at"))
-        secondary_reset = from_epoch(secondary.get("reset_at"))
+        primary_reset = from_epoch(five_hour.get("reset_at"))
+        secondary_reset = from_epoch(weekly.get("reset_at"))
         primary_reset_in = None if primary_reset is None else (primary_reset - now).total_seconds()
         secondary_reset_in = None if secondary_reset is None else (secondary_reset - now).total_seconds()
         reset_display = reset_display_for_limits(primary_reset, secondary_reset, stale, now, language)

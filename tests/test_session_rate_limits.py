@@ -84,8 +84,16 @@ class SessionRateLimitsTest(unittest.TestCase):
                 "codex": {
                     "limitId": "codex",
                     "planType": "prolite",
-                    "primary": {"usedPercent": 87, "resetsAt": 1783095826},
-                    "secondary": {"usedPercent": 49, "resetsAt": 1783594415},
+                    "primary": {
+                        "usedPercent": 87,
+                        "resetsAt": 1783095826,
+                        "windowDurationMins": 300,
+                    },
+                    "secondary": {
+                        "usedPercent": 49,
+                        "resetsAt": 1783594415,
+                        "windowDurationMins": 10080,
+                    },
                 },
             },
             "rateLimits": {
@@ -103,8 +111,45 @@ class SessionRateLimitsTest(unittest.TestCase):
         self.assertEqual(event.payload["limit_id"], "codex")
         self.assertEqual(event.payload["rate_limits"]["primary"]["used_percent"], 87)
         self.assertEqual(event.payload["rate_limits"]["primary"]["reset_at"], 1783095826)
+        self.assertEqual(event.payload["rate_limits"]["primary"]["window_minutes"], 300)
         self.assertEqual(event.payload["rate_limits"]["secondary"]["used_percent"], 49)
         self.assertEqual(event.payload["rate_limits"]["secondary"]["reset_at"], 1783594415)
+        self.assertEqual(event.payload["rate_limits"]["secondary"]["window_minutes"], 10080)
+
+    def test_snapshot_maps_a_lone_seven_day_primary_window_to_weekly_quota(self):
+        collector = load_collector_module()
+        fixed_now = datetime.fromtimestamp(1783900000).astimezone()
+        collector.local_now = lambda: fixed_now
+        collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
+        app_event = collector.RateLimitEvent(
+            1783900000,
+            "app-server:account/rateLimits/read",
+            {
+                "type": "codex.rate_limits",
+                "plan_type": "pro",
+                "limit_id": "codex",
+                "rate_limits": {
+                    "primary": {
+                        "used_percent": 0,
+                        "window_minutes": 10080,
+                        "reset_at": 1784506739,
+                    },
+                },
+            },
+        )
+        collector.should_query_app_server_rate_limits = lambda codex_home: True
+        collector.find_latest_rate_limits_from_app_server = lambda: app_event
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            snapshot = collector.build_snapshot(Path(temp_dir), reset_credits_mode="disabled")
+
+        self.assertEqual(snapshot["five_hour_display"], "--")
+        self.assertIsNone(snapshot["five_hour_used_percent"])
+        self.assertIsNone(snapshot["five_hour_remaining_percent"])
+        self.assertEqual(snapshot["weekly_display"], "100%")
+        self.assertEqual(snapshot["weekly_used_percent"], 0)
+        self.assertEqual(snapshot["weekly_remaining_percent"], 100)
+        self.assertTrue(snapshot["reset_display"].startswith("5h -- / 周 "))
 
     def test_snapshot_prefers_app_server_rate_limits_but_still_displays_remaining_percent(self):
         collector = load_collector_module()

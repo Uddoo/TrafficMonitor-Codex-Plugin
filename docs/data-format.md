@@ -40,6 +40,32 @@ plugin language setting; the sample below uses Chinese.
   "today_output_tokens_display": "--",
   "today_cached_input_tokens": null,
   "today_cached_input_tokens_display": "--",
+  "today_model_usage_source": "rollouts.token_count",
+  "today_model_usage_rows": 1,
+  "today_model_usage_threads": 2,
+  "today_model_usage": [
+    {
+      "model": "gpt-5.6-sol",
+      "input_tokens": 100000,
+      "cached_input_tokens": 80000,
+      "cache_write_input_tokens": 0,
+      "output_tokens": 10000,
+      "total_tokens": 110000,
+      "api_cost_usd": 0.276,
+      "api_cost_display": "$0.28",
+      "priced_tokens": 110000,
+      "unpriced_tokens": 0,
+      "pricing_status": "priced"
+    }
+  ],
+  "today_model_usage_tooltip": "本机模型统计（今日）\r\n  gpt-5.6-sol: 110K Token | $0.28\r\nAPI 等价成本（本机 JSONL）: $0.28（定价覆盖率 100%）\r\n公开 Standard API 文本单价快照 2026-08-24；非 OpenAI 账单或订阅额度",
+  "today_api_cost_currency": "USD",
+  "today_api_cost_catalog_as_of": "2026-08-24",
+  "today_api_cost_usd": 0.276,
+  "today_api_cost_display": "$0.28",
+  "today_api_cost_priced_tokens": 110000,
+  "today_api_cost_unpriced_tokens": 0,
+  "today_api_cost_coverage_percent": 100,
   "reset_credits_status": "ok",
   "reset_credits_message": "正常",
   "reset_credits_available_count": 2,
@@ -74,6 +100,29 @@ account usage is unavailable, the collector falls back to local rollout JSONL
 `today_input_tokens*`, `today_output_tokens*`, and
 `today_cached_input_tokens*` are displayed in the TrafficMonitor tooltip, and
 `today_tokens*` uses `input + output` for backward compatibility.
+
+`today_model_usage*` is always a separate local-JSONL view, even when
+`today_token_mode` remains `account`. For each state-database thread updated on
+the local day, the collector streams its rollout JSONL, remembers the current
+`turn_context.model`, and attributes the delta between cumulative `token_count`
+records to that model. `today_model_usage` is the complete, descending-by-token
+list; `today_model_usage_rows` is its model count and
+`today_model_usage_threads` is the contributing-thread count. The DLL appends
+the preformatted `today_model_usage_tooltip`, which is limited to its first five
+models for a readable hover tooltip.
+
+`today_api_cost*` is a Standard API text-token price estimate for that local
+model list. The embedded catalog is a `2026-08-24` public-price snapshot in USD
+per 1M tokens; the collector does not make a network request for pricing.
+Uncached input is calculated as `input - cached input - cache write`, and
+reasoning is already included in output rather than charged a second time. The
+current catalog contains GPT-5.6 Sol, Terra, Luna, GPT-5.5, GPT-5.4,
+GPT-5.4 mini, GPT-5.3-Codex, and GPT-5.2-Codex. Cache-write tokens receive a
+price only where the corresponding public model page documents one. Unknown
+models, invalid category relationships, and missing cache-write prices are not
+silently priced as zero: they are counted by `today_api_cost_unpriced_tokens`
+and reduce `today_api_cost_coverage_percent`. These fields are neither an
+OpenAI bill nor a ChatGPT/Codex subscription quota.
 
 Rate limits are preferably read from `codex app-server --listen stdio://` via
 `account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main

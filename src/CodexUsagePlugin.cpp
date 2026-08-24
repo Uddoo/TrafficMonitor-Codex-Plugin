@@ -1109,6 +1109,7 @@ struct UsageSnapshot {
     std::wstring today_input_tokens_display = L"--";
     std::wstring today_output_tokens_display = L"--";
     std::wstring today_cached_input_tokens_display = L"--";
+    std::wstring today_model_usage_tooltip;
     std::wstring reset_credits_tooltip;
     float five_hour_graph = 0.0f;
     float weekly_graph = 0.0f;
@@ -1132,6 +1133,10 @@ std::wstring BuildTooltip(const UsageSnapshot& snapshot, UiLanguage language)
             FormatTooltipLine(L"Cached", snapshot.today_cached_input_tokens_display);
     } else {
         tooltip += FormatTooltipLine(text.tooltip_today_tokens, snapshot.today_tokens_display);
+    }
+    if (!snapshot.today_model_usage_tooltip.empty()) {
+        tooltip += L"\r\n";
+        tooltip += snapshot.today_model_usage_tooltip;
     }
     if (!snapshot.reset_credits_tooltip.empty()) {
         tooltip += L"\r\n";
@@ -1204,7 +1209,7 @@ public:
         case TMI_DESCRIPTION: return Text().plugin_description;
         case TMI_AUTHOR: return L"Codex";
         case TMI_COPYRIGHT: return L"MIT; PluginInterface.h Copyright (C) by Zhong Yang";
-        case TMI_VERSION: return L"0.1.10";
+        case TMI_VERSION: return L"0.1.11";
         case TMI_URL: return L"https://github.com/zhongyang219/TrafficMonitor/wiki/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97";
         default: return L"";
         }
@@ -1847,6 +1852,7 @@ private:
              << "  \"today_input_tokens_display\": \"--\",\n"
              << "  \"today_output_tokens_display\": \"--\",\n"
              << "  \"today_cached_input_tokens_display\": \"--\",\n"
+             << "  \"today_model_usage_tooltip\": \"\",\n"
              << "  \"rate_limits_source\": \"plugin\",\n"
              << "  \"today_token_source\": \"plugin\",\n"
              << "  \"reset_credits_status\": \"error\",\n"
@@ -2024,6 +2030,7 @@ private:
         next.today_input_tokens_display = ExtractJsonString(json, "today_input_tokens_display", L"--");
         next.today_output_tokens_display = ExtractJsonString(json, "today_output_tokens_display", L"--");
         next.today_cached_input_tokens_display = ExtractJsonString(json, "today_cached_input_tokens_display", L"--");
+        next.today_model_usage_tooltip = ExtractJsonString(json, "today_model_usage_tooltip", L"");
         next.reset_credits_tooltip = ExtractJsonString(json, "reset_credits_tooltip", L"");
         if (!reset_credits_enabled_)
             next.reset_credits_tooltip.clear();

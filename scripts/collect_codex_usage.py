@@ -32,6 +32,24 @@ RESET_CREDITS_TIMEOUT_SECONDS = 6.0
 RESET_CREDITS_CACHE_TTL_SECONDS = 60 * 60
 UNIQUE_ID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 DEFAULT_LANGUAGE = "zh-CN"
+API_PRICING_CATALOG_AS_OF = "2026-08-24"
+MAX_MODEL_ROWS_IN_TOOLTIP = 5
+
+# Standard API text-token prices in USD per 1M tokens. This is an embedded
+# reviewable snapshot, not a runtime pricing lookup and not a Codex bill.
+# Cache-write rates are only present where the public model page publishes the
+# 1.25x rule; a missing rate must remain visibly unpriced.
+API_PRICING_USD_PER_MILLION: dict[str, dict[str, float | None]] = {
+    "gpt-5.6-sol": {"input": 4.00, "cached": 0.40, "cache_write": 5.00, "output": 20.00},
+    "gpt-5.6-terra": {"input": 2.00, "cached": 0.20, "cache_write": 2.50, "output": 12.00},
+    "gpt-5.6-luna": {"input": 0.20, "cached": 0.02, "cache_write": 0.25, "output": 1.20},
+    "gpt-5.5": {"input": 5.00, "cached": 0.50, "cache_write": None, "output": 30.00},
+    "gpt-5.4": {"input": 2.50, "cached": 0.25, "cache_write": None, "output": 15.00},
+    "gpt-5.4-mini": {"input": 0.75, "cached": 0.075, "cache_write": None, "output": 4.50},
+    "gpt-5.3-codex": {"input": 1.75, "cached": 0.175, "cache_write": None, "output": 14.00},
+    "gpt-5.2-codex": {"input": 1.75, "cached": 0.175, "cache_write": None, "output": 14.00},
+}
+API_PRICING_ALIASES = {"gpt-5.6": "gpt-5.6-sol"}
 
 
 LOCALIZED_TEXT = {
@@ -50,6 +68,13 @@ LOCALIZED_TEXT = {
         "five_hour_resets": "5h 重置 {duration}",
         "weekly_resets": "周重置 {duration}",
         "no_tokens": "未能统计今日 Token",
+        "model_usage_header": "本机模型统计（今日）",
+        "api_cost_summary": "API 等价成本（本机 JSONL）: {cost}（定价覆盖率 {coverage}%）",
+        "api_cost_price_note": "公开 Standard API 文本单价快照 {catalog_as_of}；非 OpenAI 账单或订阅额度",
+        "unpriced": "未定价",
+        "partial": "部分定价",
+        "unknown_model": "未知模型",
+        "more_models": "另有 {count} 个模型，完整列表见状态 JSON",
         "collection_failed": "采集失败",
     },
     "en-US": {
@@ -67,6 +92,13 @@ LOCALIZED_TEXT = {
         "five_hour_resets": "5h resets in {duration}",
         "weekly_resets": "Weekly resets in {duration}",
         "no_tokens": "Could not count today's tokens",
+        "model_usage_header": "Local model usage (today)",
+        "api_cost_summary": "API-equivalent cost (local JSONL): {cost} ({coverage}% price coverage)",
+        "api_cost_price_note": "Standard API text-price snapshot {catalog_as_of}; not an OpenAI bill or subscription quota",
+        "unpriced": "unpriced",
+        "partial": "partial",
+        "unknown_model": "unknown model",
+        "more_models": "{count} more models; see the status JSON for the complete list",
         "collection_failed": "collection failed",
     },
 }
@@ -651,6 +683,172 @@ def token_usage_totals(payload: dict[str, Any]) -> dict[str, int]:
     }
 
 
+def detailed_token_usage_totals(payload: dict[str, Any]) -> dict[str, int]:
+    """Return cumulative token categories needed for local model cost estimates."""
+    info = payload.get("info") or {}
+    usage = info.get("total_token_usage") or {}
+
+    def token_int(key: str) -> int:
+        try:
+            return max(0, int(usage.get(key) or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    return {
+        "input": token_int("input_tokens"),
+        "cached": token_int("cached_input_tokens"),
+        "cache_write": token_int("cache_write_input_tokens"),
+        "output": token_int("output_tokens"),
+    }
+
+
+def zero_detailed_token_usage() -> dict[str, int]:
+    return {"input": 0, "cached": 0, "cache_write": 0, "output": 0}
+
+
+def model_from_turn_context(obj: dict[str, Any]) -> str | None:
+    if obj.get("type") != "turn_context":
+        return None
+    payload = obj.get("payload") or {}
+    if not isinstance(payload, dict):
+        return None
+    model = payload.get("model")
+    if not isinstance(model, str):
+        return None
+    model = model.strip()
+    if not model or any(ch in model for ch in "\r\n\x00"):
+        return None
+    return model
+
+
+def model_pricing(model: str) -> dict[str, float | None] | None:
+    normalized = model.strip().lower()
+    normalized = API_PRICING_ALIASES.get(normalized, normalized)
+    if normalized in API_PRICING_USD_PER_MILLION:
+        return API_PRICING_USD_PER_MILLION[normalized]
+    for canonical, prices in API_PRICING_USD_PER_MILLION.items():
+        suffix = normalized.removeprefix(canonical + "-")
+        if suffix != normalized and re.fullmatch(r"\d{4}-\d{2}-\d{2}", suffix):
+            return prices
+    return None
+
+
+def format_usd(value: float | None) -> str:
+    if value is None:
+        return "--"
+    if value < 0.01:
+        return f"${value:.4f}"
+    return f"${value:.2f}"
+
+
+def estimate_model_usage(model: str, usage: dict[str, int]) -> dict[str, Any]:
+    """Estimate one model's Standard API text cost without treating unknown data as free."""
+    input_tokens = max(0, int(usage.get("input") or 0))
+    cached_tokens = max(0, int(usage.get("cached") or 0))
+    cache_write_tokens = max(0, int(usage.get("cache_write") or 0))
+    output_tokens = max(0, int(usage.get("output") or 0))
+    total_tokens = input_tokens + output_tokens
+    result: dict[str, Any] = {
+        "model": model,
+        "input_tokens": input_tokens,
+        "cached_input_tokens": cached_tokens,
+        "cache_write_input_tokens": cache_write_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "api_cost_usd": None,
+        "api_cost_display": "--",
+        "priced_tokens": 0,
+        "unpriced_tokens": total_tokens,
+        "pricing_status": "unpriced",
+    }
+    if cached_tokens + cache_write_tokens > input_tokens:
+        return result
+
+    prices = model_pricing(model)
+    if prices is None:
+        return result
+
+    regular_tokens = input_tokens - cached_tokens - cache_write_tokens
+    cost = (
+        regular_tokens * float(prices["input"] or 0.0)
+        + cached_tokens * float(prices["cached"] or 0.0)
+        + output_tokens * float(prices["output"] or 0.0)
+    ) / 1_000_000
+    priced_tokens = regular_tokens + cached_tokens + output_tokens
+    if cache_write_tokens:
+        cache_write_price = prices["cache_write"]
+        if cache_write_price is not None:
+            cost += cache_write_tokens * cache_write_price / 1_000_000
+            priced_tokens += cache_write_tokens
+
+    unpriced_tokens = total_tokens - priced_tokens
+    result.update(
+        {
+            "api_cost_usd": round(cost, 9),
+            "api_cost_display": format_usd(cost),
+            "priced_tokens": priced_tokens,
+            "unpriced_tokens": unpriced_tokens,
+            "pricing_status": "priced" if unpriced_tokens == 0 else "partial",
+        }
+    )
+    return result
+
+
+def model_usage_totals(model_usage: dict[str, dict[str, int]]) -> dict[str, int]:
+    totals = zero_detailed_token_usage()
+    for usage in model_usage.values():
+        for key in totals:
+            totals[key] += max(0, int(usage.get(key) or 0))
+    return totals
+
+
+def estimate_model_usage_summary(model_usage: dict[str, dict[str, int]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    rows = [estimate_model_usage(model, usage) for model, usage in model_usage.items()]
+    rows.sort(key=lambda row: (-int(row["total_tokens"]), str(row["model"]).lower()))
+    total_tokens = sum(int(row["total_tokens"]) for row in rows)
+    priced_tokens = sum(int(row["priced_tokens"]) for row in rows)
+    unpriced_tokens = sum(int(row["unpriced_tokens"]) for row in rows)
+    total_cost = sum(float(row["api_cost_usd"] or 0.0) for row in rows)
+    coverage_percent = round(priced_tokens * 100 / total_tokens) if total_tokens else 0
+    return rows, {
+        "api_cost_usd": round(total_cost, 9),
+        "api_cost_display": format_usd(total_cost),
+        "priced_tokens": priced_tokens,
+        "unpriced_tokens": unpriced_tokens,
+        "coverage_percent": coverage_percent,
+    }
+
+
+def build_model_usage_tooltip(
+    rows: list[dict[str, Any]], summary: dict[str, Any], language: str
+) -> str:
+    if not rows:
+        return ""
+    lines = [localized_text(language, "model_usage_header")]
+    for row in rows[:MAX_MODEL_ROWS_IN_TOOLTIP]:
+        model = str(row["model"] or localized_text(language, "unknown_model"))
+        status = str(row["pricing_status"])
+        if status == "priced":
+            cost = str(row["api_cost_display"])
+        elif status == "partial":
+            cost = f"{row['api_cost_display']} ({localized_text(language, 'partial')})"
+        else:
+            cost = localized_text(language, "unpriced")
+        lines.append(f"  {model}: {format_tokens(row['total_tokens'])} Token | {cost}")
+    hidden_count = len(rows) - MAX_MODEL_ROWS_IN_TOOLTIP
+    if hidden_count > 0:
+        lines.append("  " + localized_text(language, "more_models").format(count=hidden_count))
+    lines.append(
+        localized_text(language, "api_cost_summary").format(
+            cost=summary["api_cost_display"], coverage=summary["coverage_percent"]
+        )
+    )
+    lines.append(
+        localized_text(language, "api_cost_price_note").format(catalog_as_of=API_PRICING_CATALOG_AS_OF)
+    )
+    return "\r\n".join(lines)
+
+
 def scan_rollout_token_usage(
     path: Path,
     start_ms: int,
@@ -702,13 +900,76 @@ def scan_rollout_token_usage(
     }, event_count
 
 
-def find_today_token_breakdown_from_rollouts(codex_home: Path, day: datetime) -> tuple[dict[str, int] | None, str, int]:
+def scan_rollout_model_usage(
+    path: Path,
+    start_ms: int,
+    end_ms: int,
+    created_ms: int | None,
+) -> tuple[dict[str, dict[str, int]] | None, int]:
+    """Attribute each daily cumulative-token delta to the active turn-context model."""
+    if not path.exists():
+        return None, 0
+
+    current_model = ""
+    latest_before_start: dict[str, int] | None = None
+    previous: dict[str, int] | None = None
+    by_model: dict[str, dict[str, int]] = {}
+    event_count = 0
+    try:
+        with path.open("rb") as handle:
+            for raw_line in handle:
+                line = raw_line.decode("utf-8", errors="replace")
+                if '"turn_context"' not in line and '"token_count"' not in line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                turn_model = model_from_turn_context(obj)
+                if turn_model is not None:
+                    current_model = turn_model
+                    continue
+
+                payload = obj.get("payload") or {}
+                if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                    continue
+                event_ms = iso_timestamp_to_epoch_milliseconds(obj.get("timestamp"))
+                if event_ms is None or event_ms >= end_ms:
+                    continue
+                totals = detailed_token_usage_totals(payload)
+                if event_ms < start_ms:
+                    latest_before_start = totals
+                    continue
+
+                event_count += 1
+                if previous is None:
+                    if created_ms is None or created_ms < start_ms:
+                        previous = latest_before_start or totals
+                    else:
+                        previous = zero_detailed_token_usage()
+                delta = {key: max(0, totals[key] - previous[key]) for key in totals}
+                previous = totals
+                model = current_model or ""
+                model_totals = by_model.setdefault(model, zero_detailed_token_usage())
+                for key, value in delta.items():
+                    model_totals[key] += value
+    except OSError:
+        return None, event_count
+
+    if previous is None:
+        return None, event_count
+    return by_model, event_count
+
+
+def find_today_model_usage_from_rollouts(
+    codex_home: Path, day: datetime
+) -> tuple[dict[str, dict[str, int]] | None, str, int]:
     start = datetime(day.year, day.month, day.day, tzinfo=day.tzinfo)
     end = start + timedelta(days=1)
     start_ms = int(start.timestamp() * 1000)
     end_ms = int(end.timestamp() * 1000)
     best_updated = -1
-    best_result: tuple[dict[str, int] | None, str, int] = (None, "rollouts:no_state_db", 0)
+    best_result: tuple[dict[str, dict[str, int]] | None, str, int] = (None, "rollouts:no_state_db", 0)
 
     for db in candidate_state_dbs(codex_home):
         if not db.exists():
@@ -734,7 +995,7 @@ def find_today_token_breakdown_from_rollouts(codex_home: Path, day: datetime) ->
         if max_updated < best_updated:
             continue
         best_updated = max_updated
-        totals = {"input": 0, "output": 0, "cached": 0}
+        model_usage: dict[str, dict[str, int]] = {}
         threads_with_tokens = 0
         for _thread_id, rollout_path, created_at_ms, created_at, _updated_at_ms, _updated_at in rows:
             path = normalize_rollout_path(codex_home, rollout_path)
@@ -749,18 +1010,32 @@ def find_today_token_breakdown_from_rollouts(codex_home: Path, day: datetime) ->
                     created_ms = int(created_at) * 1000
                 except (TypeError, ValueError):
                     created_ms = None
-            breakdown, _event_count = scan_rollout_token_usage(path, start_ms, end_ms, created_ms)
-            if breakdown is None:
+            usage, _event_count = scan_rollout_model_usage(path, start_ms, end_ms, created_ms)
+            if usage is None:
                 continue
             threads_with_tokens += 1
-            for key in totals:
-                totals[key] += int(breakdown.get(key) or 0)
+            for model, totals in usage.items():
+                aggregate = model_usage.setdefault(model, zero_detailed_token_usage())
+                for key in aggregate:
+                    aggregate[key] += int(totals.get(key) or 0)
 
         if threads_with_tokens > 0:
-            best_result = (totals, "rollouts.token_count", threads_with_tokens)
+            best_result = (model_usage, "rollouts.token_count", threads_with_tokens)
         else:
             best_result = (None, "rollouts:no_token_count", 0)
     return best_result
+
+
+def find_today_token_breakdown_from_rollouts(codex_home: Path, day: datetime) -> tuple[dict[str, int] | None, str, int]:
+    model_usage, source, thread_count = find_today_model_usage_from_rollouts(codex_home, day)
+    if model_usage is None:
+        return None, source, thread_count
+    totals = model_usage_totals(model_usage)
+    return {
+        "input": totals["input"],
+        "output": totals["output"],
+        "cached": totals["cached"],
+    }, source, thread_count
 
 
 def account_usage_tokens_for_day(payload: dict[str, Any], day: datetime) -> tuple[int, str] | None:
@@ -825,9 +1100,21 @@ def find_today_tokens_from_app_server_usage(codex_home: Path, day: datetime) -> 
     return tokens, "app-server:account/usage/read", 1, bucket_date
 
 
-def find_today_tokens_from_local_sources(codex_home: Path, day: datetime) -> tuple[int | None, str, int, dict[str, int] | None]:
-    token_breakdown, token_source, token_count = find_today_token_breakdown_from_rollouts(codex_home, day)
-    if token_breakdown is not None:
+def find_today_tokens_from_local_sources(
+    codex_home: Path,
+    day: datetime,
+    rollout_model_usage: tuple[dict[str, dict[str, int]] | None, str, int] | None = None,
+) -> tuple[int | None, str, int, dict[str, int] | None]:
+    if rollout_model_usage is None:
+        rollout_model_usage = find_today_model_usage_from_rollouts(codex_home, day)
+    model_usage, token_source, token_count = rollout_model_usage
+    if model_usage is not None:
+        totals = model_usage_totals(model_usage)
+        token_breakdown = {
+            "input": totals["input"],
+            "output": totals["output"],
+            "cached": totals["cached"],
+        }
         return token_breakdown["input"] + token_breakdown["output"], token_source, token_count, token_breakdown
 
     tokens, token_source, token_count = find_today_tokens_from_logs(codex_home, day)
@@ -1276,6 +1563,24 @@ def build_snapshot(
         cache_ttl_seconds=reset_credits_cache_ttl_seconds,
     )
 
+    rollout_model_usage = find_today_model_usage_from_rollouts(codex_home, now)
+    model_usage, model_usage_source, model_usage_thread_count = rollout_model_usage
+    if model_usage is None:
+        model_usage_rows_payload: list[dict[str, Any]] = []
+        model_cost_summary = {
+            "api_cost_usd": 0.0,
+            "api_cost_display": format_usd(0.0),
+            "priced_tokens": 0,
+            "unpriced_tokens": 0,
+            "coverage_percent": 0,
+        }
+        model_usage_tooltip = ""
+    else:
+        model_usage_rows_payload, model_cost_summary = estimate_model_usage_summary(model_usage)
+        model_usage_tooltip = build_model_usage_tooltip(
+            model_usage_rows_payload, model_cost_summary, language
+        )
+
     token_breakdown: dict[str, int] | None = None
     token_bucket_date: str | None = None
     actual_token_usage_mode = "local"
@@ -1287,9 +1592,13 @@ def build_snapshot(
         if tokens is not None:
             actual_token_usage_mode = "account"
         else:
-            tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(codex_home, now)
+            tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(
+                codex_home, now, rollout_model_usage
+            )
     else:
-        tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(codex_home, now)
+        tokens, token_source, token_count, token_breakdown = find_today_tokens_from_local_sources(
+            codex_home, now, rollout_model_usage
+        )
 
     event = find_latest_rate_limits(codex_home)
     status = "ok"
@@ -1387,6 +1696,18 @@ def build_snapshot(
         "today_output_tokens_display": today_output_tokens_display,
         "today_cached_input_tokens": today_cached_input_tokens,
         "today_cached_input_tokens_display": today_cached_input_tokens_display,
+        "today_model_usage_source": model_usage_source,
+        "today_model_usage_rows": len(model_usage_rows_payload),
+        "today_model_usage_threads": model_usage_thread_count,
+        "today_model_usage": model_usage_rows_payload,
+        "today_model_usage_tooltip": model_usage_tooltip,
+        "today_api_cost_currency": "USD",
+        "today_api_cost_catalog_as_of": API_PRICING_CATALOG_AS_OF,
+        "today_api_cost_usd": model_cost_summary["api_cost_usd"],
+        "today_api_cost_display": model_cost_summary["api_cost_display"],
+        "today_api_cost_priced_tokens": model_cost_summary["priced_tokens"],
+        "today_api_cost_unpriced_tokens": model_cost_summary["unpriced_tokens"],
+        "today_api_cost_coverage_percent": model_cost_summary["coverage_percent"],
     }
     snapshot.update(reset_credits)
     return snapshot
@@ -1461,6 +1782,18 @@ def main() -> int:
             "rate_limits_source": "error",
             "today_token_source": "error",
             "today_token_bucket_date": None,
+            "today_model_usage_source": "error",
+            "today_model_usage_rows": 0,
+            "today_model_usage_threads": 0,
+            "today_model_usage": [],
+            "today_model_usage_tooltip": "",
+            "today_api_cost_currency": "USD",
+            "today_api_cost_catalog_as_of": API_PRICING_CATALOG_AS_OF,
+            "today_api_cost_usd": 0.0,
+            "today_api_cost_display": "$0.0000",
+            "today_api_cost_priced_tokens": 0,
+            "today_api_cost_unpriced_tokens": 0,
+            "today_api_cost_coverage_percent": 0,
             "reset_credits_status": "error",
             "reset_credits_message": localized_text(language, "collection_failed"),
             "reset_credits_available_count": None,

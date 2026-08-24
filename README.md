@@ -33,6 +33,7 @@ TrafficMonitor 常驻在任务栏或桌面的 Codex 用户。
 - 在 TrafficMonitor 显示两个项目：`Codex 5 小时额度` 和 `Codex 周额度`。
 - 任务栏显示剩余额度百分比，并用小型进度条表现余量高低。
 - 鼠标悬停提示框显示 5 小时/周剩余额度、重置时间、今日 `Input` / `Output` / `Cached` Token 明细。
+- 悬停提示框还会显示本机今日按模型归属的 Token、前五个模型的 API 等价成本，以及整体定价覆盖率；完整列表保存在状态 JSON。
 - 双击任一显示项，或从插件命令选择“立即刷新 Codex 用量”，可立刻触发后台采集。
 - 插件命令可打开状态 JSON、配置目录和诊断日志。
 - “插件选项”可查看/复制状态文件、日志文件、采集脚本路径，并设置刷新时间间隔。
@@ -163,8 +164,15 @@ JSONL 中 `event_msg` / `token_count` 携带的 `rate_limits`，再回退到日�
 今日 Token 默认来自 `account/usage/read` 的账号级 daily bucket。若在插件选项中
 切换为本地明细模式，则读取 rollout JSONL 里的
 `token_count.info.total_token_usage`，按本机当天增量统计 `Input`、`Output`
-和 `Cached`。如果 app-server 不可用，账号模式也会回退到本地算法。完整 JSON
-字段说明见 [docs/data-format.md](docs/data-format.md)。
+和 `Cached`。如果 app-server 不可用，账号模式也会回退到本地算法。
+
+模型归属与费用则始终只统计本机今日 JSONL：采集器读取每个 `turn_context` 的
+`model`，把后续累计 `token_count` 的增量归属给该模型，并单独显示在 tooltip 中；
+它不会与账号级 daily bucket 混算。API 等价成本使用内置的公开 Standard API 文本单价
+快照（当前快照日期为 `2026-08-24`），运行时不会访问定价网页。该数值不是 OpenAI
+账单、订阅额度或实际 API 费用；未知模型和没有公开 Cache Write 单价的 token 会明确计为
+未定价，定价覆盖率因此可能小于 100%。完整 JSON 字段说明见
+[docs/data-format.md](docs/data-format.md)。
 
 为了显示 Codex 额度重置卡，采集脚本会读取
 `%USERPROFILE%\.codex\auth.json` 中的 `tokens.access_token`，并请求 ChatGPT 的
@@ -240,7 +248,7 @@ MIT License。详见 [LICENSE](LICENSE)。
 TrafficMonitor Codex Usage Plugin shows Codex usage limits inside
 [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor): the 5-hour quota,
 weekly quota, reset time, today's account token usage or local token breakdown,
-and optional reset-credit cards.
+local per-model token usage with an API-equivalent estimate, and optional reset-credit cards.
 
 ### Features
 
@@ -248,6 +256,8 @@ and optional reset-credit cards.
 - Renders remaining quota as compact percentage text plus a small bar.
 - Shows reset times and today's account-level token usage in the tooltip by default.
 - Lets you switch the token display to the local `Input` / `Output` / `Cached` breakdown.
+- Shows the top five local models for today plus their API-equivalent cost; the status JSON keeps the complete model list and token categories.
+- Reports pricing coverage and leaves unknown models or unpublished cache-write rates visibly unpriced rather than treating them as free.
 - Refreshes on item double-click or through the plugin command menu.
 - Opens the status JSON, config directory, and diagnostic log from plugin commands.
 - Provides an options dialog for refresh interval, language, and file-path inspection/copying.
@@ -322,7 +332,16 @@ Today's token display defaults to `account/usage/read` from `codex app-server`,
 using the app-server daily bucket. The options dialog can switch to the local
 rollout JSONL `token_count.info.total_token_usage` breakdown for `Input` /
 `Output` / `Cached`. If app-server is unavailable, account mode falls back to
-the local token algorithm. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.
+the local token algorithm.
+
+Per-model usage and the API-equivalent estimate always come from local JSONL,
+not from the account bucket: the collector attributes each cumulative
+`token_count` delta to the active `turn_context.model`. It uses an embedded
+`2026-08-24` snapshot of public Standard API text-token prices and never fetches
+pricing at runtime. The result is an estimate, not an OpenAI invoice,
+subscription quota, or actual API charge. Unknown models and token categories
+without a public cache-write price remain unpriced and lower the reported pricing
+coverage. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.
 
 For reset-credit display, the collector may use the local Codex `auth.json` access token
 to call the ChatGPT reset-credit endpoint. The output is sanitized and omits credentials

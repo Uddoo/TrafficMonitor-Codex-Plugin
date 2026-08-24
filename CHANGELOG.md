@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.11 - 2026-08-24
+
+- Added local, per-model daily Token attribution from `turn_context.model` and cumulative rollout `token_count` deltas.
+- Added a Standard API text-token equivalent-cost estimate, including cached input and supported cache-write prices.
+- Report price coverage instead of treating unknown models or unpublished cache-write prices as free.
+- Show the top five local models and API-equivalent estimate in the TrafficMonitor tooltip; preserve the full model breakdown in the status JSON.
+- Kept account-level daily usage and local model/cost data explicitly separate, and added regression plus real-install validation coverage.
+
 ## v0.1.10 - 2026-07-13
 
 - Fixed the weekly quota being mislabeled as the 5-hour quota after Codex temporarily removed the 5-hour limit.

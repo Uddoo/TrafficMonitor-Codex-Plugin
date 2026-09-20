@@ -31,7 +31,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         def unexpected_fetch(access_token, timeout_seconds):
             raise AssertionError("reset credits should not be fetched when disabled")
@@ -57,7 +57,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
         calls = {"count": 0}
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -112,7 +112,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         with tempfile.TemporaryDirectory() as temp_dir:
             codex_home = Path(temp_dir)
@@ -187,7 +187,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         def unexpected_fetch(access_token, timeout_seconds):
             raise AssertionError("reset credits should not be fetched without an access token")
@@ -206,7 +206,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         with tempfile.TemporaryDirectory() as temp_dir:
             codex_home = Path(temp_dir)
@@ -231,7 +231,7 @@ class ResetCreditsCollectorTest(unittest.TestCase):
         fixed_now = datetime(2026, 7, 1, 9, 0, tzinfo=timezone.utc).astimezone()
         collector.local_now = lambda: fixed_now
         collector.find_today_tokens_from_logs = lambda codex_home, now: (12345, "test.tokens", 1)
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         with tempfile.TemporaryDirectory() as temp_dir:
             codex_home = Path(temp_dir)

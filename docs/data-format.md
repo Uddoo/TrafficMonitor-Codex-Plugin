@@ -146,6 +146,28 @@ recorded reset timestamps, prefixed with localized stale text, for example
 `旧: 5h 06-23 19:05 / 周 06-25 09:12` or
 `Stale: 5h 06-23 19:05 / wk 06-25 09:12`.
 
+`rate_limits_recorded_at_local` is the ISO timestamp of the selected quota
+record, or `null` when no record exists. It is separate from the collection time
+in `generated_at_local`; re-reading an old local record does not make it fresh.
+
+`app_server_rate_limits` and `app_server_token_usage` independently describe
+each live query. `status` is `ok`, `error`, or `skipped`. Attempted queries include
+`attempted_at_local`, and a resolved binary adds `binary_source` (`override`,
+`path`, or `desktop`) and `binary_path`. Errors include a fixed localized
+`message` and `error_code`: `not_found`, `invalid_override`, `launch_failed`,
+`timeout`, `api_error`, or `invalid_response`. Numeric `system_error_code` or
+`rpc_error_code` is included when available. Raw exception/RPC messages and
+response bodies are never copied into diagnostics. Skips carry a `reason`:
+`disabled`, `custom_codex_home`, or `local_mode`; intentional skips are not failures.
+
+`collection_diagnostics_tooltip` contains localized query-failure warnings and,
+when using a local quota record, its original timestamp. The DLL displays these
+warnings even if the fallback is recent. A failed live query changes an otherwise
+`ok` snapshot to `partial`; already `stale` snapshots keep that status. The
+existing `message` field also includes the warnings for older consumers.
+Structured query diagnostics are appended to the log passed as `--log-path`,
+defaulting to `codex_usage_plugin.log` alongside the output JSON.
+
 `reset_credits*` fields come from `%USERPROFILE%\.codex\auth.json`
 `tokens.access_token` plus the ChatGPT reset-credit endpoint. They are omitted
 from the tooltip when auth is missing, credentials are unauthorized, or the

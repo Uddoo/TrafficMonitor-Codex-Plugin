@@ -125,7 +125,7 @@ if (-not (Test-Path -LiteralPath $collector)) {
 $pythonOverride = $env:CODEX_TRAFFICMONITOR_PYTHON
 if ($pythonOverride -and (Test-Path -LiteralPath $pythonOverride)) {
     Write-PluginLog "using CODEX_TRAFFICMONITOR_PYTHON=$pythonOverride"
-    & $pythonOverride $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
+    & $pythonOverride $collector --codex-home $CodexHome --output $OutputPath --log-path $LogPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "python exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }
@@ -133,7 +133,7 @@ if ($pythonOverride -and (Test-Path -LiteralPath $pythonOverride)) {
 $python = Get-Command python -ErrorAction SilentlyContinue
 if ($python) {
     Write-PluginLog "using python=$($python.Source)"
-    & $python.Source $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
+    & $python.Source $collector --codex-home $CodexHome --output $OutputPath --log-path $LogPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "python exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }
@@ -141,7 +141,7 @@ if ($python) {
 $py = Get-Command py -ErrorAction SilentlyContinue
 if ($py) {
     Write-PluginLog "using py=$($py.Source)"
-    & $py.Source -3 $collector --codex-home $CodexHome --output $OutputPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
+    & $py.Source -3 $collector --codex-home $CodexHome --output $OutputPath --log-path $LogPath --language $Language --reset-credits-mode $ResetCreditsMode --token-usage-mode $TokenUsageMode
     Write-PluginLog "py exit code: $LASTEXITCODE"
     exit $LASTEXITCODE
 }

@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -76,6 +77,15 @@ LOCALIZED_TEXT = {
         "unknown_model": "未知模型",
         "more_models": "另有 {count} 个模型，完整列表见状态 JSON",
         "collection_failed": "采集失败",
+        "live_quota_failed": "实时额度查询失败，正在使用本地记录（{reason}）；记录时间：{recorded_at}",
+        "live_quota_missing": "实时额度查询失败，且无可用本地记录（{reason}）",
+        "live_tokens_failed": "账号 Token 查询失败，已回退本地统计（{reason}）",
+        "app_server_not_found": "找不到 Codex 程序",
+        "app_server_invalid_override": "指定的 Codex 程序路径无效",
+        "app_server_launch_failed": "Codex 启动失败或提前退出",
+        "app_server_timeout": "实时查询超时",
+        "app_server_api_error": "额度或用量接口返回错误",
+        "app_server_invalid_response": "接口未返回可用数据",
     },
     "en-US": {
         "old_prefix": "Stale: ",
@@ -100,6 +110,15 @@ LOCALIZED_TEXT = {
         "unknown_model": "unknown model",
         "more_models": "{count} more models; see the status JSON for the complete list",
         "collection_failed": "collection failed",
+        "live_quota_failed": "Live quota query failed; using local records ({reason}); recorded at: {recorded_at}",
+        "live_quota_missing": "Live quota query failed; no local records available ({reason})",
+        "live_tokens_failed": "Account token query failed; using local statistics ({reason})",
+        "app_server_not_found": "Codex executable not found",
+        "app_server_invalid_override": "Configured Codex executable path is invalid",
+        "app_server_launch_failed": "Codex failed to start or exited early",
+        "app_server_timeout": "Live query timed out",
+        "app_server_api_error": "Quota or usage API returned an error",
+        "app_server_invalid_response": "API returned no usable data",
     },
 }
 
@@ -137,7 +156,92 @@ class ResetCreditsRequestError(Exception):
 
 
 class CodexAppServerError(Exception):
-    pass
+    def __init__(self, message: str, code: str = "api_error", rpc_code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.rpc_code = rpc_code
+
+
+def is_codex_executable(path: Path) -> bool:
+    """Reject missing/partial desktop installations without executing candidates."""
+    try:
+        if not path.is_file() or path.stat().st_size == 0:
+            return False
+        if sys.platform != "win32":
+            return os.access(path, os.X_OK)
+        if path.suffix.lower() in {".cmd", ".bat"}:
+            return True  # Preserve PATH-based CLI launchers.
+        if path.suffix.lower() != ".exe":
+            return False
+        with path.open("rb") as handle:
+            header = handle.read(64)
+            if len(header) != 64 or header[:2] != b"MZ":
+                return False
+            pe_offset = int.from_bytes(header[60:64], "little")
+            if not 64 <= pe_offset <= min(path.stat().st_size - 4, 1024 * 1024):
+                return False
+            handle.seek(pe_offset)
+            return handle.read(4) == b"PE\0\0"
+    except OSError:
+        return False
+
+
+def resolve_codex_binary() -> tuple[str, str]:
+    """Resolve once per query; do not cache a versioned desktop installation path."""
+    override = os.environ.get("CODEX_TRAFFICMONITOR_CODEX_BIN")
+    if override:
+        path = Path(os.path.expandvars(override)).expanduser()
+        if not is_codex_executable(path):
+            raise CodexAppServerError("Invalid Codex override", "invalid_override")
+        return str(path.resolve()), "override"
+
+    on_path = shutil.which("codex")
+    if on_path and is_codex_executable(Path(on_path)):
+        return str(Path(on_path).resolve()), "path"
+
+    if sys.platform == "win32":
+        local_app_data = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        root = local_app_data / "OpenAI" / "Codex" / "bin"
+        candidates: list[tuple[float, str]] = []
+        try:
+            for path in root.glob("*/codex.exe"):
+                if is_codex_executable(path):
+                    try:
+                        candidates.append((path.stat().st_mtime, str(path.resolve())))
+                    except OSError:
+                        continue  # An updater may remove a candidate while scanning.
+        except OSError:
+            pass
+        if candidates:
+            # Installation directories are hashes, not sortable version numbers.
+            return max(candidates)[1], "desktop"
+    raise CodexAppServerError("Codex executable not found", "not_found")
+
+
+def app_server_error_diagnostic(exc: Exception) -> dict[str, Any]:
+    # Never persist str(exc), RPC messages, stderr, or response bodies: these can
+    # contain credentials, request headers, or personal account information.
+    code = "api_error"
+    if isinstance(exc, CodexAppServerError):
+        code = exc.code
+    elif isinstance(exc, OSError):
+        code = "launch_failed"
+    elif isinstance(exc, ValueError):
+        code = "invalid_response"
+    if code not in {"not_found", "invalid_override", "launch_failed", "timeout", "api_error", "invalid_response"}:
+        code = "api_error"
+    result: dict[str, Any] = {"status": "error", "error_code": code}
+    if isinstance(exc, OSError):
+        system_code = getattr(exc, "winerror", None) or exc.errno
+        if type(system_code) is int:
+            result["system_error_code"] = system_code
+    if isinstance(exc, CodexAppServerError) and type(exc.rpc_code) is int:
+        result["rpc_error_code"] = exc.rpc_code
+    return result
+
+
+def app_server_skip_reason(codex_home: Path) -> str:
+    return "custom_codex_home" if not equivalent_paths(codex_home, default_codex_home()) else "disabled"
 
 
 class CodexAppServerClient:
@@ -178,11 +282,12 @@ class CodexAppServerClient:
                     "clientInfo": {
                         "name": "trafficmonitor-codex-usage",
                         "title": "TrafficMonitor Codex Usage",
-                        "version": "0.1.10",
+                        "version": "0.1.12",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
             )
+            self.notify("initialized")
         except Exception:
             self.close()
             raise
@@ -192,22 +297,33 @@ class CodexAppServerClient:
         self._proc = None
         if proc is None:
             return
+        # Stop the child before closing a stream held by the reader thread.
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        if self._reader is not None:
+            self._reader.join(timeout=2)
         for stream in (proc.stdin, proc.stdout):
             try:
                 if stream is not None:
                     stream.close()
             except OSError:
                 pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+
+    def notify(self, method: str) -> None:
+        if self._proc is None or self._proc.stdin is None:
+            raise CodexAppServerError("app-server is not running", "launch_failed")
+        self._proc.stdin.write(json.dumps({"method": method}) + "\n")
+        self._proc.stdin.flush()
 
     def _read_stdout(self) -> None:
-        if self._proc is None or self._proc.stdout is None:
+        proc = self._proc
+        if proc is None or proc.stdout is None:
             return
-        for line in self._proc.stdout:
+        for line in proc.stdout:
             line = line.strip()
             if not line:
                 continue
@@ -220,7 +336,7 @@ class CodexAppServerClient:
 
     def request(self, method: str, params: Any = None) -> Any:
         if self._proc is None or self._proc.stdin is None:
-            raise CodexAppServerError("app-server is not running")
+            raise CodexAppServerError("app-server is not running", "launch_failed")
         req_id = self._next_id
         self._next_id += 1
         message: dict[str, Any] = {"id": req_id, "method": method}
@@ -235,14 +351,16 @@ class CodexAppServerClient:
                 reply = self._queue.get(timeout=0.25)
             except queue.Empty:
                 if self._proc.poll() is not None:
-                    raise CodexAppServerError("app-server exited before replying")
+                    raise CodexAppServerError("app-server exited before replying", "launch_failed")
                 continue
             if reply.get("id") != req_id:
                 continue
             if "error" in reply:
-                raise CodexAppServerError(f"{method} failed: {reply['error']}")
+                error = reply["error"]
+                rpc_code = error.get("code") if isinstance(error, dict) else None
+                raise CodexAppServerError(f"{method} failed", "api_error", rpc_code=rpc_code)
             return reply.get("result")
-        raise CodexAppServerError(f"{method} timed out")
+        raise CodexAppServerError(f"{method} timed out", "timeout")
 
     def read_account(self) -> dict[str, Any]:
         result = self.request("account/read", {"refreshToken": False})
@@ -1084,18 +1202,27 @@ def should_query_app_server_token_usage(codex_home: Path) -> bool:
     return should_query_app_server_rate_limits(codex_home)
 
 
-def find_today_tokens_from_app_server_usage(codex_home: Path, day: datetime) -> tuple[int | None, str, int, str | None]:
+def find_today_tokens_from_app_server_usage(
+    codex_home: Path, day: datetime, diagnostics: dict[str, Any] | None = None,
+) -> tuple[int | None, str, int, str | None]:
+    diagnostics = diagnostics if diagnostics is not None else {}
     if not should_query_app_server_token_usage(codex_home):
+        diagnostics.update(status="skipped", reason=app_server_skip_reason(codex_home))
         return None, "app-server:account/usage/read:skipped", 0, None
-    codex_bin = os.environ.get("CODEX_TRAFFICMONITOR_CODEX_BIN") or shutil.which("codex") or "codex"
+    diagnostics["attempted_at_local"] = local_now().isoformat(timespec="seconds")
     try:
+        codex_bin, binary_source = resolve_codex_binary()
+        diagnostics.update(binary_source=binary_source, binary_path=sanitize_unique_ids(codex_bin))
         with CodexAppServerClient(codex_bin=codex_bin, timeout_seconds=6.0) as client:
             usage = client.read_usage()
-    except (CodexAppServerError, OSError, RuntimeError, ValueError):
+    except (CodexAppServerError, OSError, RuntimeError, ValueError) as exc:
+        diagnostics.update(app_server_error_diagnostic(exc))
         return None, "app-server:account/usage/read:error", 0, None
     selected = account_usage_tokens_for_day(usage, day)
     if selected is None:
+        diagnostics.update(status="error", error_code="invalid_response")
         return None, "app-server:account/usage/read:no_bucket", 0, None
+    diagnostics["status"] = "ok"
     tokens, bucket_date = selected
     return tokens, "app-server:account/usage/read", 1, bucket_date
 
@@ -1360,22 +1487,34 @@ def should_query_app_server_rate_limits(codex_home: Path) -> bool:
     return equivalent_paths(codex_home, default_codex_home())
 
 
-def find_latest_rate_limits_from_app_server() -> RateLimitEvent | None:
-    codex_bin = os.environ.get("CODEX_TRAFFICMONITOR_CODEX_BIN") or shutil.which("codex") or "codex"
+def find_latest_rate_limits_from_app_server(diagnostics: dict[str, Any] | None = None) -> RateLimitEvent | None:
+    diagnostics = diagnostics if diagnostics is not None else {}
+    diagnostics["attempted_at_local"] = local_now().isoformat(timespec="seconds")
     try:
+        codex_bin, binary_source = resolve_codex_binary()
+        diagnostics.update(binary_source=binary_source, binary_path=sanitize_unique_ids(codex_bin))
         with CodexAppServerClient(codex_bin=codex_bin, timeout_seconds=6.0) as client:
             account = client.read_account()
             rates = client.read_rate_limits()
-    except (CodexAppServerError, OSError, RuntimeError, ValueError):
+        event = app_server_rate_limit_event(account, rates, "codex")
+    except (CodexAppServerError, OSError, RuntimeError, ValueError) as exc:
+        diagnostics.update(app_server_error_diagnostic(exc))
         return None
-    return app_server_rate_limit_event(account, rates, "codex")
+    if event is None:
+        diagnostics.update(status="error", error_code="invalid_response")
+    else:
+        diagnostics["status"] = "ok"
+    return event
 
 
-def find_latest_rate_limits(codex_home: Path) -> RateLimitEvent | None:
+def find_latest_rate_limits(codex_home: Path, diagnostics: dict[str, Any] | None = None) -> RateLimitEvent | None:
+    diagnostics = diagnostics if diagnostics is not None else {}
     if should_query_app_server_rate_limits(codex_home):
-        app_server_event = find_latest_rate_limits_from_app_server()
+        app_server_event = find_latest_rate_limits_from_app_server(diagnostics=diagnostics)
         if app_server_event is not None:
             return app_server_event
+    else:
+        diagnostics.update(status="skipped", reason=app_server_skip_reason(codex_home))
 
     session_event = find_latest_rate_limits_from_sessions(codex_home)
     if session_event is not None:
@@ -1553,6 +1692,8 @@ def build_snapshot(
 ) -> dict[str, Any]:
     language = normalize_language(language)
     requested_token_usage_mode = normalize_token_usage_mode(token_usage_mode)
+    quota_diagnostics: dict[str, Any] = {}
+    token_diagnostics: dict[str, Any] = {"status": "skipped", "reason": "local_mode"}
     now = local_now()
     generated_at = now.isoformat(timespec="seconds")
     reset_credits = collect_reset_credits(
@@ -1588,7 +1729,10 @@ def build_snapshot(
     token_source: str
     token_count: int
     if requested_token_usage_mode == "account":
-        tokens, token_source, token_count, token_bucket_date = find_today_tokens_from_app_server_usage(codex_home, now)
+        token_diagnostics = {}
+        tokens, token_source, token_count, token_bucket_date = find_today_tokens_from_app_server_usage(
+            codex_home, now, diagnostics=token_diagnostics,
+        )
         if tokens is not None:
             actual_token_usage_mode = "account"
         else:
@@ -1600,7 +1744,7 @@ def build_snapshot(
             codex_home, now, rollout_model_usage
         )
 
-    event = find_latest_rate_limits(codex_home)
+    event = find_latest_rate_limits(codex_home, diagnostics=quota_diagnostics)
     status = "ok"
     messages: list[str] = []
     plan_type = "--"
@@ -1613,12 +1757,15 @@ def build_snapshot(
     five_remaining: int | None = None
     week_remaining: int | None = None
     rate_age_seconds: int | None = None
+    rate_recorded_at: str | None = None
 
     if event is None:
         status = "partial"
         messages.append(localized_text(language, "no_rate_limits"))
     else:
         payload = event.payload
+        recorded_at = from_epoch(event.ts)
+        rate_recorded_at = recorded_at.isoformat(timespec="seconds") if recorded_at else None
         plan_type = str(payload.get("plan_type") or "--")
         rate_source = sanitize_unique_ids(event.source)
         rate_age_seconds = max(0, int(now.timestamp()) - event.ts)
@@ -1665,6 +1812,22 @@ def build_snapshot(
         today_output_tokens_display = format_tokens(today_output_tokens)
         today_cached_input_tokens_display = format_tokens(today_cached_input_tokens)
 
+    diagnostic_messages: list[str] = []
+    for diagnostic in (quota_diagnostics, token_diagnostics):
+        if diagnostic.get("status") == "error":
+            diagnostic["message"] = localized_text(language, "app_server_" + diagnostic["error_code"])
+    if quota_diagnostics.get("status") == "error":
+        key = "live_quota_failed" if event is not None else "live_quota_missing"
+        diagnostic_messages.append(localized_text(language, key).format(
+            reason=quota_diagnostics["message"], recorded_at=rate_recorded_at or "--",
+        ))
+    if token_diagnostics.get("status") == "error":
+        diagnostic_messages.append(localized_text(language, "live_tokens_failed").format(
+            reason=token_diagnostics["message"],
+        ))
+    if diagnostic_messages and status == "ok":
+        status = "partial"
+    messages = diagnostic_messages + messages
     message_separator = "; " if language == "en-US" else "；"
     message = message_separator.join(messages) if messages else localized_text(language, "ok")
     snapshot = {
@@ -1675,6 +1838,10 @@ def build_snapshot(
         "codex_home": str(codex_home),
         "plan_type": plan_type,
         "rate_limits_source": rate_source,
+        "rate_limits_recorded_at_local": rate_recorded_at,
+        "app_server_rate_limits": quota_diagnostics,
+        "app_server_token_usage": token_diagnostics,
+        "collection_diagnostics_tooltip": "\r\n".join(diagnostic_messages),
         "rate_limits_age_seconds": rate_age_seconds,
         "rate_limits_age_minutes": None if rate_age_seconds is None else round(rate_age_seconds / 60, 1),
         "five_hour_display": five_display,
@@ -1743,10 +1910,29 @@ def default_output_path(codex_home: Path) -> Path:
     return codex_home / "trafficmonitor" / "codex_usage_status.json"
 
 
+def write_collection_diagnostics(path: Path, snapshot: dict[str, Any]) -> None:
+    """Write only structured diagnostics produced by this collector, not raw errors."""
+    entries = {
+        key: snapshot[key] for key in ("app_server_rate_limits", "app_server_token_usage")
+        if snapshot.get(key)
+    }
+    if not entries:
+        return
+    entries["rate_limits_source"] = snapshot.get("rate_limits_source")
+    entries["rate_limits_recorded_at_local"] = snapshot.get("rate_limits_recorded_at_local")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(f"{local_now():%Y-%m-%d %H:%M:%S} collector " + json.dumps(entries, ensure_ascii=False) + "\n")
+    except OSError:
+        pass  # A locked/unwritable log must not prevent the status update.
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--codex-home", default=None)
     parser.add_argument("--output", default=None)
+    parser.add_argument("--log-path", default=None)
     parser.add_argument("--language", default=DEFAULT_LANGUAGE, choices=["zh-CN", "en-US", "auto"])
     parser.add_argument("--reset-credits-mode", default="enabled", choices=["enabled", "disabled"])
     parser.add_argument("--reset-credits-cache", default=None)
@@ -1756,6 +1942,7 @@ def main() -> int:
 
     codex_home = Path(args.codex_home).expanduser() if args.codex_home else default_codex_home()
     output = Path(args.output).expanduser() if args.output else default_output_path(codex_home)
+    log_path = Path(args.log_path).expanduser() if args.log_path else output.with_name("codex_usage_plugin.log")
     language = normalize_language(args.language)
     reset_credits_cache = Path(args.reset_credits_cache).expanduser() if args.reset_credits_cache else None
 
@@ -1801,6 +1988,7 @@ def main() -> int:
             "reset_credits_tooltip": "",
         }
     write_json_atomic(output, payload)
+    write_collection_diagnostics(log_path, payload)
     return 0
 
 

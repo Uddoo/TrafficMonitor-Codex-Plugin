@@ -1098,6 +1098,7 @@ enum class ItemKind {
 struct UsageSnapshot {
     std::wstring five_hour_display = L"--";
     std::wstring weekly_display = L"--";
+    std::wstring collection_diagnostics_tooltip;
     std::wstring reset_display = L"--";
     std::wstring status = L"waiting";
     std::wstring message;
@@ -1123,6 +1124,9 @@ std::wstring BuildTooltip(const UsageSnapshot& snapshot, UiLanguage language)
         FormatTooltipLine(text.tooltip_five_hour_quota, snapshot.five_hour_display) +
         FormatTooltipLine(text.tooltip_weekly_quota, snapshot.weekly_display) +
         FormatTooltipLine(text.tooltip_reset, snapshot.reset_display);
+    if (!snapshot.collection_diagnostics_tooltip.empty()) {
+        tooltip += L"\r\n" + snapshot.collection_diagnostics_tooltip + L"\r\n";
+    }
     tooltip +=
         L"\r\n";
     if (TokenUsageModeFromConfig(snapshot.today_token_mode) == TokenUsageMode::Local) {
@@ -1209,7 +1213,7 @@ public:
         case TMI_DESCRIPTION: return Text().plugin_description;
         case TMI_AUTHOR: return L"Codex";
         case TMI_COPYRIGHT: return L"MIT; PluginInterface.h Copyright (C) by Zhong Yang";
-        case TMI_VERSION: return L"0.1.11";
+        case TMI_VERSION: return L"0.1.12";
         case TMI_URL: return L"https://github.com/zhongyang219/TrafficMonitor/wiki/%E6%8F%92%E4%BB%B6%E5%BC%80%E5%8F%91%E6%8C%87%E5%8D%97";
         default: return L"";
         }
@@ -2025,6 +2029,7 @@ private:
         next.generated_at_local = ExtractJsonString(json, "generated_at_local", L"--");
         next.plan_type = ExtractJsonString(json, "plan_type", L"--");
         next.rate_source = ExtractJsonString(json, "rate_limits_source", L"--");
+        next.collection_diagnostics_tooltip = ExtractJsonString(json, "collection_diagnostics_tooltip", L"");
         next.today_tokens_display = ExtractJsonString(json, "today_tokens_display", L"--");
         next.today_token_mode = ExtractJsonString(json, "today_token_mode", L"account");
         next.today_input_tokens_display = ExtractJsonString(json, "today_input_tokens_display", L"--");

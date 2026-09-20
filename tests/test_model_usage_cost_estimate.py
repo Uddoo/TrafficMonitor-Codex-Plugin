@@ -119,8 +119,8 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
         collector = load_collector_module()
         day = datetime(2026, 8, 24, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         collector.local_now = lambda: day
-        collector.find_latest_rate_limits = lambda codex_home: None
-        collector.find_today_tokens_from_app_server_usage = lambda codex_home, now: (
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
+        collector.find_today_tokens_from_app_server_usage = lambda codex_home, now, **kwargs: (
             9_999,
             "app-server:account/usage/read",
             1,

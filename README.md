@@ -132,6 +132,11 @@ cmake --build build\cmake-x64 --config Release
 - `CODEX_TRAFFICMONITOR_APP_SERVER=disabled`：关闭 `app-server` 额度和账号级 Token 读取，强制使用本地回退路径。
 - `CODEX_HOME`：指定 Codex 数据目录，默认 `%USERPROFILE%\.codex`。
 
+采集器按“显式指定的 `CODEX_TRAFFICMONITOR_CODEX_BIN` → PATH → Codex 桌面应用安装目录”
+查找程序。Windows 桌面应用目录为 `%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe`；
+采集器检查文件及 PE 签名，并选择文件修改时间最新的有效候选，每次查询重新发现，适应版本目录变化。
+显式指定的路径无效时会报告配置错误，便于发现过期配置。
+
 插件配置文件 `codex_usage_plugin.ini` 会保存：
 
 - `refresh_interval_seconds`：自动刷新间隔。
@@ -194,9 +199,16 @@ TrafficMonitor 与 DLL 架构一致。某些 Windows Code Integrity 策略会拦
 
 **显示 `旧` 或重置时间过期**
 
-Codex 没有稳定公开的本地额度 API。最新额度事件超过 6 小时没有刷新时，插件会显示
-`旧`，表示百分比和重置时间可能已经过期。打开 Codex 产生新的用量事件，或在插件菜单中
-执行“立即刷新 Codex 用量”后再观察。
+最新额度事件超过 6 小时没有刷新，或窗口重置时间已过时，插件会显示 `旧`。
+自动采集正常执行不代表实时额度查询成功：实时接口失败后，采集器仍可读取本地历史记录。
+悬停提示会显示实时查询失败的原因、是否正在使用本地记录，以及额度记录时间。
+
+请通过插件菜单打开状态 JSON 或诊断日志，检查 `app_server_rate_limits`：
+`not_found` 表示找不到 Codex 程序，`invalid_override` 表示显式路径失效，
+`launch_failed`、`timeout`、`api_error` 分别表示启动失败、查询超时、接口错误。
+修复程序路径或接口访问问题后执行“立即刷新 Codex 用量”，确认
+`rate_limits_source` 为 `app-server:account/rateLimits/read`。
+账号 Token 查询使用同一套程序发现逻辑，独立诊断保存在 `app_server_token_usage`。
 
 **Token 明细为空**
 
@@ -314,6 +326,16 @@ build\x64\Release\scripts\
 ```
 
 ### Data And Privacy
+
+The collector resolves `CODEX_TRAFFICMONITOR_CODEX_BIN` first, then PATH, then
+`%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe` on Windows. Desktop candidates
+must have a valid DOS/PE signature; the newest valid file by modification time
+wins. Discovery runs on each query so desktop updates can change the install
+directory. An invalid explicit override is reported instead of silently ignored.
+Both quota and account-token queries use this resolver. Failed live queries are
+reported in the diagnostic log, status JSON, and hover tooltip; local quota
+fallback includes the original record time. Diagnostics store fixed error
+summaries and numeric codes, never raw RPC errors, credentials, or response bodies.
 
 The collector prefers `codex app-server --listen stdio://` and calls
 `account/rateLimits/read`, using `rateLimitsByLimitId["codex"]` as the main Codex

@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.12 - 2026-09-20
+
+- Discover the Windows Codex desktop executable when TrafficMonitor's PATH does not contain Codex; share validated, update-aware resolution between quota and account-token queries.
+- Record safe live-query failure categories in status JSON and diagnostic logs, and show local fallback warnings with the original quota timestamp in the tooltip.
+- Complete the app-server initialization handshake and stop the child before closing its reader pipe to keep timeout cleanup bounded.
+- Add regression coverage for missing PATH entries, desktop updates, invalid overrides, stale/fresh fallback, error privacy, real stdio startup, and tooltip rendering.
+- Known limitation: live quota and account-token requests retain the existing 6-second timeout. Slow requests can still fall back to local data; the reason and original quota-record timestamp are now visible.
+
 ## v0.1.11 - 2026-08-24
 
 - Added local, per-model daily Token attribution from `turn_context.model` and cumulative rollout `token_count` deltas.

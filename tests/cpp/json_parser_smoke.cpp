@@ -28,5 +28,15 @@ int main()
         return 1;
     }
 
+    UsageSnapshot snapshot;
+    snapshot.collection_diagnostics_tooltip = ExtractJsonString(
+        "{\"collection_diagnostics_tooltip\":\"Live query failed\\r\\nRecorded at: 2026-09-18\"}",
+        "collection_diagnostics_tooltip", L"");
+    const auto tooltip = BuildTooltip(snapshot, UiLanguage::English);
+    if (tooltip.find(L"Live query failed\r\nRecorded at: 2026-09-18") == std::wstring::npos) {
+        std::wcerr << L"collection diagnostics were missing from the tooltip\n";
+        return 1;
+    }
+
     return 0;
 }

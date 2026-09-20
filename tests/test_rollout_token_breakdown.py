@@ -45,8 +45,8 @@ class RolloutTokenBreakdownTest(unittest.TestCase):
         collector = load_collector_module()
         fixed_now = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         collector.local_now = lambda: fixed_now
-        collector.find_latest_rate_limits = lambda codex_home: None
-        collector.find_today_tokens_from_app_server_usage = lambda codex_home, now: (
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
+        collector.find_today_tokens_from_app_server_usage = lambda codex_home, now, **kwargs: (
             987_654,
             "app-server:account/usage/read",
             1,
@@ -129,7 +129,7 @@ class RolloutTokenBreakdownTest(unittest.TestCase):
         collector = load_collector_module()
         fixed_now = datetime(2026, 7, 1, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         collector.local_now = lambda: fixed_now
-        collector.find_latest_rate_limits = lambda codex_home: None
+        collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             codex_home = Path(temp_dir)

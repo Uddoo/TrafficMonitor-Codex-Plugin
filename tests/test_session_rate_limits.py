@@ -138,7 +138,7 @@ class SessionRateLimitsTest(unittest.TestCase):
             },
         )
         collector.should_query_app_server_rate_limits = lambda codex_home: True
-        collector.find_latest_rate_limits_from_app_server = lambda: app_event
+        collector.find_latest_rate_limits_from_app_server = lambda **kwargs: app_event
 
         with tempfile.TemporaryDirectory() as temp_dir:
             snapshot = collector.build_snapshot(Path(temp_dir), reset_credits_mode="disabled")
@@ -178,7 +178,7 @@ class SessionRateLimitsTest(unittest.TestCase):
             },
         )
         collector.should_query_app_server_rate_limits = lambda codex_home: True
-        collector.find_latest_rate_limits_from_app_server = lambda: app_event
+        collector.find_latest_rate_limits_from_app_server = lambda **kwargs: app_event
 
         with tempfile.TemporaryDirectory() as temp_dir:
             snapshot = collector.build_snapshot(Path(temp_dir), reset_credits_mode="disabled")

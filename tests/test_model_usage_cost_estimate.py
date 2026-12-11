@@ -88,17 +88,30 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
 
     def test_cost_estimate_pricing_is_exact_and_unknown_models_are_not_free(self):
         collector = load_collector_module()
-        priced = collector.estimate_model_usage(
-            "gpt-5.6-sol", {"input": 1_000, "cached": 500, "cache_write": 100, "output": 200}
-        )
+        usage = {"input": 1_000, "cached": 500, "cache_write": 100, "output": 200}
+        expected_costs = {
+            "gpt-6.2-astra": 0.0124,
+            "gpt-6.2-sol": 0.0031,
+            "gpt-6.1-sol": 0.0031,
+            "gpt-6.1-terra": 0.00155,
+            "gpt-6-astra": 0.01575,
+            "gpt-6-sol": 0.00315,
+            "gpt-6-luna": 0.0001575,
+            "gpt-5.6-sol": 0.008875,
+            "gpt-5.6": 0.008875,
+        }
+        for model, expected_cost in expected_costs.items():
+            with self.subTest(model=model):
+                priced = collector.estimate_model_usage(model, usage)
+                self.assertEqual(priced["pricing_status"], "priced")
+                self.assertEqual(priced["priced_tokens"], 1_200)
+                self.assertEqual(priced["unpriced_tokens"], 0)
+                self.assertAlmostEqual(priced["api_cost_usd"], expected_cost, places=9)
+
         unknown = collector.estimate_model_usage(
             "codex-auto-review", {"input": 500, "cached": 100, "cache_write": 0, "output": 100}
         )
 
-        self.assertEqual(priced["pricing_status"], "priced")
-        self.assertEqual(priced["priced_tokens"], 1_200)
-        self.assertEqual(priced["unpriced_tokens"], 0)
-        self.assertAlmostEqual(priced["api_cost_usd"], 0.0063, places=9)
         self.assertEqual(unknown["pricing_status"], "unpriced")
         self.assertIsNone(unknown["api_cost_usd"])
         self.assertEqual(unknown["priced_tokens"], 0)
@@ -117,22 +130,22 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
 
     def test_snapshot_keeps_account_total_separate_from_local_model_cost(self):
         collector = load_collector_module()
-        day = datetime(2026, 8, 24, 12, 0, tzinfo=timezone(timedelta(hours=8)))
+        day = datetime(2026, 12, 11, 12, 0, tzinfo=timezone(timedelta(hours=8)))
         collector.local_now = lambda: day
         collector.find_latest_rate_limits = lambda codex_home, **kwargs: None
         collector.find_today_tokens_from_app_server_usage = lambda codex_home, now, **kwargs: (
             9_999,
             "app-server:account/usage/read",
             1,
-            "2026-08-24",
+            "2026-12-11",
         )
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             codex_home = Path(temp_dir)
             rollout = codex_home / "rollouts" / "thread.jsonl"
             rollout.parent.mkdir(parents=True)
-            write_turn_context(rollout, "2026-08-24T00:01:00+08:00", "gpt-5.6-sol")
-            write_token_count(rollout, "2026-08-24T00:02:00+08:00", 1_000, 500, 100, 200)
+            write_turn_context(rollout, "2026-12-11T00:01:00+08:00", "gpt-6.2-sol")
+            write_token_count(rollout, "2026-12-11T00:02:00+08:00", 1_000, 500, 100, 200)
             with sqlite3.connect(codex_home / "state_5.sqlite") as con:
                 con.execute(
                     """
@@ -164,9 +177,12 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
         self.assertEqual(snapshot["today_model_usage_source"], "rollouts.token_count")
         self.assertEqual(snapshot["today_model_usage_rows"], 1)
         self.assertEqual(snapshot["today_model_usage_threads"], 1)
-        self.assertEqual(snapshot["today_model_usage"][0]["model"], "gpt-5.6-sol")
+        self.assertEqual(snapshot["today_model_usage"][0]["model"], "gpt-6.2-sol")
+        self.assertAlmostEqual(snapshot["today_api_cost_usd"], 0.0031, places=9)
+        self.assertEqual(snapshot["today_api_cost_catalog_as_of"], "2026-12-11")
         self.assertEqual(snapshot["today_api_cost_coverage_percent"], 100)
         self.assertIn("API 等价成本（本机 JSONL）", snapshot["today_model_usage_tooltip"])
+        self.assertIn("短上下文、30 分钟缓存写入", snapshot["today_model_usage_tooltip"])
         self.assertIn("非 OpenAI 账单或订阅额度", snapshot["today_model_usage_tooltip"])
 
     def test_plugin_reads_the_preformatted_model_usage_tooltip(self):

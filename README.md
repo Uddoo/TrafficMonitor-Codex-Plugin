@@ -173,8 +173,8 @@ JSONL 中 `event_msg` / `token_count` 携带的 `rate_limits`，再回退到日�
 
 模型归属与费用则始终只统计本机今日 JSONL：采集器读取每个 `turn_context` 的
 `model`，把后续累计 `token_count` 的增量归属给该模型，并单独显示在 tooltip 中；
-它不会与账号级 daily bucket 混算。API 等价成本使用内置的公开 Standard API 文本单价
-快照（当前快照日期为 `2026-08-24`），运行时不会访问定价网页。该数值不是 OpenAI
+它不会与账号级 daily bucket 混算。API 等价成本采用 `2026-12-11` 的公开 Standard API 文本单价快照，
+按短上下文和 30 分钟缓存写入费率估算。价格表内置于采集器中，运行时不会访问定价网页。该数值不是 OpenAI
 账单、订阅额度或实际 API 费用；未知模型和没有公开 Cache Write 单价的 token 会明确计为
 未定价，定价覆盖率因此可能小于 100%。完整 JSON 字段说明见
 [docs/data-format.md](docs/data-format.md)。
@@ -359,8 +359,9 @@ the local token algorithm.
 Per-model usage and the API-equivalent estimate always come from local JSONL,
 not from the account bucket: the collector attributes each cumulative
 `token_count` delta to the active `turn_context.model`. It uses an embedded
-`2026-08-24` snapshot of public Standard API text-token prices and never fetches
-pricing at runtime. The result is an estimate, not an OpenAI invoice,
+`2026-12-11` snapshot of public Standard API text rates for short contexts and
+30-minute cache writes. The collector reads the rates locally at runtime.
+The result is an estimate, not an OpenAI invoice,
 subscription quota, or actual API charge. Unknown models and token categories
 without a public cache-write price remain unpriced and lower the reported pricing
 coverage. See [docs/data-format.md](docs/data-format.md) for the status JSON schema.

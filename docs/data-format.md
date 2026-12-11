@@ -45,24 +45,24 @@ plugin language setting; the sample below uses Chinese.
   "today_model_usage_threads": 2,
   "today_model_usage": [
     {
-      "model": "gpt-5.6-sol",
+      "model": "gpt-6.2-sol",
       "input_tokens": 100000,
       "cached_input_tokens": 80000,
       "cache_write_input_tokens": 0,
       "output_tokens": 10000,
       "total_tokens": 110000,
-      "api_cost_usd": 0.276,
-      "api_cost_display": "$0.28",
+      "api_cost_usd": 0.148,
+      "api_cost_display": "$0.15",
       "priced_tokens": 110000,
       "unpriced_tokens": 0,
       "pricing_status": "priced"
     }
   ],
-  "today_model_usage_tooltip": "本机模型统计（今日）\r\n  gpt-5.6-sol: 110K Token | $0.28\r\nAPI 等价成本（本机 JSONL）: $0.28（定价覆盖率 100%）\r\n公开 Standard API 文本单价快照 2026-08-24；非 OpenAI 账单或订阅额度",
+  "today_model_usage_tooltip": "本机模型统计（今日）\r\n  gpt-6.2-sol: 110K Token | $0.15\r\nAPI 等价成本（本机 JSONL）: $0.15（定价覆盖率 100%）\r\nStandard API 文本单价快照 2026-12-11（短上下文、30 分钟缓存写入）。非 OpenAI 账单或订阅额度",
   "today_api_cost_currency": "USD",
-  "today_api_cost_catalog_as_of": "2026-08-24",
-  "today_api_cost_usd": 0.276,
-  "today_api_cost_display": "$0.28",
+  "today_api_cost_catalog_as_of": "2026-12-11",
+  "today_api_cost_usd": 0.148,
+  "today_api_cost_display": "$0.15",
   "today_api_cost_priced_tokens": 110000,
   "today_api_cost_unpriced_tokens": 0,
   "today_api_cost_coverage_percent": 100,
@@ -112,13 +112,15 @@ the preformatted `today_model_usage_tooltip`, which is limited to its first five
 models for a readable hover tooltip.
 
 `today_api_cost*` is a Standard API text-token price estimate for that local
-model list. The embedded catalog is a `2026-08-24` public-price snapshot in USD
-per 1M tokens; the collector does not make a network request for pricing.
+model list. The collector reads an embedded `2026-12-11` snapshot of public
+short-context and 30-minute cache-write rates in USD per 1M tokens.
+[OpenAI pricing](https://developers.openai.com/api/docs/pricing#text-pricing)
 Uncached input is calculated as `input - cached input - cache write`, and
 reasoning is already included in output rather than charged a second time. The
-current catalog contains GPT-5.6 Sol, Terra, Luna, GPT-5.5, GPT-5.4,
-GPT-5.4 mini, GPT-5.3-Codex, and GPT-5.2-Codex. Cache-write tokens receive a
-price only where the corresponding public model page documents one. Unknown
+catalog covers GPT-6.2 Astra and Sol, GPT-6.1 Sol and Terra, GPT-6 Astra, Sol,
+and Luna, GPT-5.6 Sol, Terra, and Luna, GPT-5.5, GPT-5.4, GPT-5.4 mini,
+GPT-5.3-Codex, and GPT-5.2-Codex. Cache-write tokens receive a price only
+where the official pricing table documents one. Unknown
 models, invalid category relationships, and missing cache-write prices are not
 silently priced as zero: they are counted by `today_api_cost_unpriced_tokens`
 and reduce `today_api_cost_coverage_percent`. These fields are neither an

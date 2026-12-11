@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.13 - 2026-12-11
+
+- Update the Standard API pricing snapshot with seven GPT-6 models and current GPT-5.6 Sol rates.
+- Show the short-context and 30-minute cache-write assumptions in both tooltip languages.
+- Verify that GPT-6.2 Sol usage produces a priced estimate in the status JSON.
+
 ## v0.1.12 - 2026-09-20
 
 - Discover the Windows Codex desktop executable when TrafficMonitor's PATH does not contain Codex; share validated, update-aware resolution between quota and account-token queries.

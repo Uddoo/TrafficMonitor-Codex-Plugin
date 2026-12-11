@@ -33,15 +33,21 @@ RESET_CREDITS_TIMEOUT_SECONDS = 6.0
 RESET_CREDITS_CACHE_TTL_SECONDS = 60 * 60
 UNIQUE_ID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 DEFAULT_LANGUAGE = "zh-CN"
-API_PRICING_CATALOG_AS_OF = "2026-08-24"
+API_PRICING_CATALOG_AS_OF = "2026-12-11"
 MAX_MODEL_ROWS_IN_TOOLTIP = 5
 
-# Standard API text-token prices in USD per 1M tokens. This is an embedded
-# reviewable snapshot, not a runtime pricing lookup and not a Codex bill.
-# Cache-write rates are only present where the public model page publishes the
-# 1.25x rule; a missing rate must remain visibly unpriced.
+# Standard API text rates in USD per 1M tokens, using short-context and
+# 30-minute cache-write rates where applicable. See the official pricing table.
+# https://developers.openai.com/api/docs/pricing#text-pricing
 API_PRICING_USD_PER_MILLION: dict[str, dict[str, float | None]] = {
-    "gpt-5.6-sol": {"input": 4.00, "cached": 0.40, "cache_write": 5.00, "output": 20.00},
+    "gpt-6.2-astra": {"input": 8.00, "cached": 0.40, "cache_write": 10.00, "output": 40.00},
+    "gpt-6.2-sol": {"input": 2.00, "cached": 0.10, "cache_write": 2.50, "output": 10.00},
+    "gpt-6.1-sol": {"input": 2.00, "cached": 0.10, "cache_write": 2.50, "output": 10.00},
+    "gpt-6.1-terra": {"input": 1.00, "cached": 0.05, "cache_write": 1.25, "output": 5.00},
+    "gpt-6-astra": {"input": 10.00, "cached": 1.00, "cache_write": 12.50, "output": 50.00},
+    "gpt-6-sol": {"input": 2.00, "cached": 0.20, "cache_write": 2.50, "output": 10.00},
+    "gpt-6-luna": {"input": 0.10, "cached": 0.01, "cache_write": 0.125, "output": 0.50},
+    "gpt-5.6-sol": {"input": 5.00, "cached": 0.50, "cache_write": 6.25, "output": 30.00},
     "gpt-5.6-terra": {"input": 2.00, "cached": 0.20, "cache_write": 2.50, "output": 12.00},
     "gpt-5.6-luna": {"input": 0.20, "cached": 0.02, "cache_write": 0.25, "output": 1.20},
     "gpt-5.5": {"input": 5.00, "cached": 0.50, "cache_write": None, "output": 30.00},
@@ -71,7 +77,9 @@ LOCALIZED_TEXT = {
         "no_tokens": "未能统计今日 Token",
         "model_usage_header": "本机模型统计（今日）",
         "api_cost_summary": "API 等价成本（本机 JSONL）: {cost}（定价覆盖率 {coverage}%）",
-        "api_cost_price_note": "公开 Standard API 文本单价快照 {catalog_as_of}；非 OpenAI 账单或订阅额度",
+        "api_cost_price_note": (
+            "Standard API 文本单价快照 {catalog_as_of}（短上下文、30 分钟缓存写入）。非 OpenAI 账单或订阅额度"
+        ),
         "unpriced": "未定价",
         "partial": "部分定价",
         "unknown_model": "未知模型",
@@ -104,7 +112,10 @@ LOCALIZED_TEXT = {
         "no_tokens": "Could not count today's tokens",
         "model_usage_header": "Local model usage (today)",
         "api_cost_summary": "API-equivalent cost (local JSONL): {cost} ({coverage}% price coverage)",
-        "api_cost_price_note": "Standard API text-price snapshot {catalog_as_of}; not an OpenAI bill or subscription quota",
+        "api_cost_price_note": (
+            "Standard API text rates {catalog_as_of} (short context, 30-minute cache writes). "
+            "Not an OpenAI bill or subscription quota"
+        ),
         "unpriced": "unpriced",
         "partial": "partial",
         "unknown_model": "unknown model",
@@ -282,7 +293,7 @@ class CodexAppServerClient:
                     "clientInfo": {
                         "name": "trafficmonitor-codex-usage",
                         "title": "TrafficMonitor Codex Usage",
-                        "version": "0.1.12",
+                        "version": "0.1.13",
                     },
                     "capabilities": {"experimentalApi": True},
                 },

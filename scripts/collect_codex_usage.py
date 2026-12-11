@@ -293,7 +293,7 @@ class CodexAppServerClient:
                     "clientInfo": {
                         "name": "trafficmonitor-codex-usage",
                         "title": "TrafficMonitor Codex Usage",
-                        "version": "0.1.13",
+                        "version": "0.1.14",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -851,7 +851,7 @@ def model_from_turn_context(obj: dict[str, Any]) -> str | None:
 
 
 def model_pricing(model: str) -> dict[str, float | None] | None:
-    normalized = model.strip().lower()
+    normalized = model.strip().lower().removeprefix("codex/")
     normalized = API_PRICING_ALIASES.get(normalized, normalized)
     if normalized in API_PRICING_USD_PER_MILLION:
         return API_PRICING_USD_PER_MILLION[normalized]

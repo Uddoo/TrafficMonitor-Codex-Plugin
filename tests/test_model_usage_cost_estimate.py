@@ -92,6 +92,7 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
         expected_costs = {
             "gpt-6.2-astra": 0.0124,
             "gpt-6.2-sol": 0.0031,
+            "codex/gpt-6.2-sol": 0.0031,
             "gpt-6.1-sol": 0.0031,
             "gpt-6.1-terra": 0.00155,
             "gpt-6-astra": 0.01575,
@@ -144,7 +145,7 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
             codex_home = Path(temp_dir)
             rollout = codex_home / "rollouts" / "thread.jsonl"
             rollout.parent.mkdir(parents=True)
-            write_turn_context(rollout, "2026-12-11T00:01:00+08:00", "gpt-6.2-sol")
+            write_turn_context(rollout, "2026-12-11T00:01:00+08:00", "codex/gpt-6.2-sol")
             write_token_count(rollout, "2026-12-11T00:02:00+08:00", 1_000, 500, 100, 200)
             with sqlite3.connect(codex_home / "state_5.sqlite") as con:
                 con.execute(
@@ -177,7 +178,7 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
         self.assertEqual(snapshot["today_model_usage_source"], "rollouts.token_count")
         self.assertEqual(snapshot["today_model_usage_rows"], 1)
         self.assertEqual(snapshot["today_model_usage_threads"], 1)
-        self.assertEqual(snapshot["today_model_usage"][0]["model"], "gpt-6.2-sol")
+        self.assertEqual(snapshot["today_model_usage"][0]["model"], "codex/gpt-6.2-sol")
         self.assertAlmostEqual(snapshot["today_api_cost_usd"], 0.0031, places=9)
         self.assertEqual(snapshot["today_api_cost_catalog_as_of"], "2026-12-11")
         self.assertEqual(snapshot["today_api_cost_coverage_percent"], 100)

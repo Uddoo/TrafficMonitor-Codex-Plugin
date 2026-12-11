@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.14 - 2026-12-11
+
+- Estimate API-equivalent cost for Codex-prefixed model IDs such as `codex/gpt-6.2-sol` and preserve the recorded IDs in usage reports.
+
 ## v0.1.13 - 2026-12-11
 
 - Update the Standard API pricing snapshot with seven GPT-6 models and current GPT-5.6 Sol rates.

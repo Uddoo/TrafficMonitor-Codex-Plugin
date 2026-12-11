@@ -78,7 +78,7 @@ class ResetDisplayTest(unittest.TestCase):
     def test_plugin_metadata_version_matches_release(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")
 
-        self.assertIn('case TMI_VERSION: return L"0.1.13";', source)
+        self.assertIn('case TMI_VERSION: return L"0.1.14";', source)
 
     def test_plugin_json_parser_decodes_unicode_and_matches_top_level_keys(self):
         source = SOURCE_PATH.read_text(encoding="utf-8")

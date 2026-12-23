@@ -40,6 +40,7 @@ MAX_MODEL_ROWS_IN_TOOLTIP = 5
 # 30-minute cache-write rates where applicable. See the official pricing table.
 # https://developers.openai.com/api/docs/pricing#text-pricing
 API_PRICING_USD_PER_MILLION: dict[str, dict[str, float | None]] = {
+    "gpt-6.3-astra": {"input": 8.00, "cached": 0.40, "cache_write": 10.00, "output": 40.00},
     "gpt-6.2-astra": {"input": 8.00, "cached": 0.40, "cache_write": 10.00, "output": 40.00},
     "gpt-6.2-sol": {"input": 2.00, "cached": 0.10, "cache_write": 2.50, "output": 10.00},
     "gpt-6.1-sol": {"input": 2.00, "cached": 0.10, "cache_write": 2.50, "output": 10.00},

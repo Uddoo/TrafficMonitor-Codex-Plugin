@@ -90,6 +90,8 @@ class ModelUsageCostEstimateTest(unittest.TestCase):
         collector = load_collector_module()
         usage = {"input": 1_000, "cached": 500, "cache_write": 100, "output": 200}
         expected_costs = {
+            "gpt-6.3-astra": 0.0124,
+            "codex/gpt-6.3-astra": 0.0124,
             "gpt-6.2-astra": 0.0124,
             "gpt-6.2-sol": 0.0031,
             "codex/gpt-6.2-sol": 0.0031,

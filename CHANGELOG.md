@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.15 - 2026-12-23
+
+- Add the Standard API price snapshot for GPT-6.3 Astra, including `codex/`-prefixed model IDs.
+
 ## v0.1.14 - 2026-12-11
 
 - Estimate API-equivalent cost for Codex-prefixed model IDs such as `codex/gpt-6.2-sol` and preserve the recorded IDs in usage reports.
